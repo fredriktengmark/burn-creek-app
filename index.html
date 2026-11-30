@@ -1029,7 +1029,7 @@
           <div class="menu-card-icon">🏠</div>
           <div class="menu-card-content">
             <h3>STARTSKÄRM</h3>
-            <p>Närvaro, kaffe-roulette, fredagsfräckis, horoskop & soundboard.</p>
+            <p>Närvaro, kaffe-roulette, fredagsfräckis, och horoskop.</p>
           </div>
         </div>
 
@@ -1106,6 +1106,9 @@
           </div>
         </div>
 
+        <div class="menu-card" onclick="openModule('suggestions', 'FÖRSLAGSLÅDAN')">
+          <div class="menu-card-icon">💡</div><div class="menu-card-content"><h3>FÖRSLAGSLÅDAN</h3><p>Förbättringar, gemensamma inköp och medlemsomröstningar.</p></div>
+        </div>
         <div class="menu-card" onclick="openModule('contacts', 'VIKTIGA KONTAKTER')">
           <div class="menu-card-icon">📞</div>
           <div class="menu-card-content">
@@ -1201,20 +1204,6 @@
           <button id="btn-spin-coffee" class="btn-speed" style="width: 100%; padding: 10px; font-size: 0.9rem;" onclick="spinCoffeeWheel()">
             ⚙️ SNURRA VEVAXELN
           </button>
-        </div>
-
-        <!-- 3. GARAGETS SOUNDBOARD -->
-        <div class="spec-card">
-          <div class="spec-title">
-            <span>🔊 GARAGETS SOUNDBOARD</span>
-            <span class="spec-badge">LJUDEFFEKTER</span>
-          </div>
-          <div class="sound-grid">
-            <button class="btn-sound" onclick="playGarageSound('trombone')">🎺 Gängpaj (Trombon)</button>
-            <button class="btn-sound" onclick="playGarageSound('dixie')">📯 Kaffet klart (Tuta)</button>
-            <button class="btn-sound" onclick="playGarageSound('v8')">🏎️ V8 Tomgång</button>
-            <button class="btn-sound" onclick="playGarageSound('socket')">🔩 10mm i golvet</button>
-          </div>
         </div>
 
         <!-- FYLLEKÖP-SPÄRREN (BLOCKET-LÅSET) -->
@@ -1976,6 +1965,20 @@
     </div>
 
     <!-- 8. VIKTIGA KONTAKTER -->
+    <div id="suggestions-tab" class="view">
+      <div class="spec-card"><div class="spec-title">💡 FÖRSLAGSLÅDAN</div>
+      <p>Vad kan vi göra bättre i garaget? Lämna ett förslag och låt medlemmarna rösta. Ett godkänt förslag är inte automatiskt ett köpbeslut.</p>
+      <form id="suggestion-form" onsubmit="submitSuggestion(event)" style="display:grid;gap:10px;margin-top:12px">
+        <label>Rubrik<input id="suggestion-title" required maxlength="100" placeholder="Vad föreslår du?"></label>
+        <label>Kategori<select id="suggestion-category"><option>Inköp</option><option>Förbättring</option><option>Aktivitet</option><option>Övrigt</option></select></label>
+        <label>Beskrivning<textarea id="suggestion-description" required maxlength="1500" rows="4"></textarea></label>
+        <label>Beräknad kostnad (kr, frivilligt)<input id="suggestion-cost" type="number" min="0" max="1000000" step="0.01"></label>
+        <button class="btn-speed" type="submit">SKICKA FÖRSLAG</button>
+      </form></div>
+      <div id="suggestion-message" role="status" style="margin:10px 0"></div>
+      <div id="suggestion-list"></div>
+    </div>
+
     <div id="contacts-tab" class="view">
       <div class="spec-card">
         <div class="spec-title"><span>BURN CREEK SPEEDSHOP</span><span class="spec-badge">CREW</span></div>
@@ -2047,7 +2050,7 @@
           <div class="toggle-row">
             <div>
               <strong>🔊 Ljudeffekter & Tut</strong>
-              <div style="font-size: 0.75rem; color: var(--cream-muted);">Ljud vid kaffelotteri, soundboard och trigger-ord</div>
+              <div style="font-size: 0.75rem; color: var(--cream-muted);">Ljud vid kaffelotteri och trigger-ord</div>
             </div>
             <input type="checkbox" id="setting-sound" checked onchange="saveCustomSettings()" style="width: 20px; height: 20px; accent-color: var(--rust-primary);">
           </div>
@@ -2171,6 +2174,7 @@
   const ADMIN_EMAIL = "fredrik.tengmark@gmail.com";
   let isAdmin = false;
   let announcementUnsubscribe = null;
+  let suggestionUnsubscribe = null;
   let allCarsCache = [];
   let allEventsCache = [];
   let activeCheckedInNames = [];
@@ -2378,6 +2382,8 @@
       document.getElementById('pending-view').style.display = 'none';
       document.getElementById('main-view').style.display = 'none';
       if (announcementUnsubscribe) { announcementUnsubscribe(); announcementUnsubscribe = null; }
+      if (suggestionUnsubscribe) { suggestionUnsubscribe(); suggestionUnsubscribe = null; }
+      document.getElementById('suggestion-list').replaceChildren();
       if (kolvkalleInterval) clearInterval(kolvkalleInterval);
     }
   });
@@ -2520,6 +2526,52 @@
     });
     document.getElementById('breadcrumb-title').innerText = title;
     if (tabId === 'economy') ecoSelect(ecoIndex);
+    if (tabId === 'suggestions') loadSuggestions();
+  }
+
+  const suggestionStatuses = ['Pågående','Godkänt','Avslaget','Genomfört'];
+  function suggestionMessage(msg) { document.getElementById('suggestion-message').textContent = msg; }
+  async function submitSuggestion(event) {
+    event.preventDefault(); const user = auth.currentUser; if (!user) return;
+    const form = event.target, btn = form.querySelector('button');
+    const title = document.getElementById('suggestion-title').value.trim();
+    const description = document.getElementById('suggestion-description').value.trim();
+    const cost = document.getElementById('suggestion-cost').value;
+    if (!title || !description || (cost !== '' && (!Number.isFinite(Number(cost)) || Number(cost)<0))) return;
+    btn.disabled = true;
+    try { await db.collection('suggestions').add({title, description, category:document.getElementById('suggestion-category').value, cost:cost === '' ? null : Number(cost), ownerUid:user.uid, author:loggedInDisplayName, status:'Pågående', votes:{}, createdAt:firebase.firestore.FieldValue.serverTimestamp()}); form.reset(); suggestionMessage('Förslaget är sparat!'); }
+    catch(e) { suggestionMessage('Kunde inte spara: '+e.message); } finally { btn.disabled=false; }
+  }
+  function loadSuggestions() {
+    if (suggestionUnsubscribe) suggestionUnsubscribe();
+    suggestionMessage('Laddar förslag…');
+    suggestionUnsubscribe = db.collection('suggestions').orderBy('createdAt','desc').onSnapshot(snapshot=>{
+      const list=document.getElementById('suggestion-list'); list.replaceChildren(); suggestionMessage(snapshot.empty?'Inga förslag ännu.':'');
+      snapshot.forEach(doc=>{
+        const d=doc.data(), votes=d.votes||{}, uid=auth.currentUser?.uid;
+        const card=document.createElement('div'); card.className='spec-card'; list.append(card);
+        function line(tag, value, cls) { const el=document.createElement(tag); if(cls)el.className=cls; el.textContent=value; card.append(el); return el; }
+        line('div',d.title,'spec-title'); line('p',`${d.category} • ${d.author} • ${d.status}`); line('p',d.description).style.whiteSpace='pre-wrap';
+        if(typeof d.cost==='number') line('p','Beräknad kostnad: '+d.cost.toLocaleString('sv-SE')+' kr');
+        const total=Object.values(votes).filter(v=>['Ja','Nej','Avstår'].includes(v)).length;
+        line('p',`${total} röster`);
+        for(const choice of ['Ja','Nej','Avstår']) {
+          const count=Object.values(votes).filter(v=>v===choice).length;
+          const btn=line('button',`${choice}: ${count} (${total?Math.round(count/total*100):0}%)${votes[uid]===choice?' ✓':''}`,'btn-speed');
+          btn.style.margin='6px 6px 6px 0'; btn.disabled=d.status!=='Pågående'; btn.onclick=()=>voteSuggestion(doc.id,choice,btn);
+        }
+        if(isAdmin) {
+          const select=document.createElement('select'); suggestionStatuses.forEach(status=>{const opt=document.createElement('option');opt.value=status;opt.textContent=status;select.append(opt);}); select.value=d.status; card.append(select);
+          select.onchange=async()=>{try{await doc.ref.update({status:select.value});}catch(e){select.value=d.status;suggestionMessage(e.message);}};
+          const del=line('button','RADERA','btn-delete'); del.onclick=async()=>{if(confirm('Radera förslaget och alla röster?'))try{await doc.ref.delete();}catch(e){suggestionMessage(e.message);}};
+        }
+      });
+    },e=>suggestionMessage('Kunde inte läsa förslag: '+e.message));
+  }
+  async function voteSuggestion(id,choice,btn) {
+    const user=auth.currentUser; if(!user)return; btn.disabled=true;
+    try { const ref=db.collection('suggestions').doc(id); await db.runTransaction(async tx=>{const snap=await tx.get(ref); if(!snap.exists||snap.data().status!=='Pågående')throw Error('Omröstningen är avslutad.'); tx.update(ref,new firebase.firestore.FieldPath('votes',user.uid),choice);}); }
+    catch(e){suggestionMessage('Kunde inte rösta: '+e.message);} finally {if(btn.isConnected)btn.disabled=false;}
   }
 
   function openModule(tabId, title) {
