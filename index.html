@@ -899,6 +899,15 @@
       text-shadow: 0 1px 2px #000;
     }
 
+
+    .eco-tabs,.eco-tools {display:flex;gap:8px;margin:12px 0;align-items:center}
+    .eco-tabs button,.eco-tools button {flex:1;font-size:.8rem;padding:10px 6px}
+    .eco-tools select {width:100px} #eco-open {width:100%;font-size:.85rem;margin-top:12px}
+    #eco-status {font-size:.78rem;color:var(--cream-muted);overflow-wrap:anywhere}
+    .eco-row {display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-rivet);font-size:.85rem}
+    .eco-row strong {text-align:right;white-space:nowrap} .eco-balance {text-align:center;padding:12px 0;color:var(--cream-bg);font-size:1.9rem;font-weight:700}
+    .eco-table-wrap {overflow-x:auto} .eco-table-wrap td,.eco-table-wrap th {white-space:nowrap;padding:7px 5px}
+    .eco-table-wrap td:not(:first-child),.eco-table-wrap th:not(:first-child) {text-align:right}
   </style>
 </head>
 <body>
@@ -1061,7 +1070,7 @@
           <div class="menu-card-icon">💰</div>
           <div class="menu-card-content">
             <h3>EKONOMI</h3>
-            <p>Direktlänkar till Verkstadskassa, Verkstadshyra och gästmek-avgifter.</p>
+            <p>Liveöversikt för Verkstadskassa, Verkstadshyra och gästmek-avgifter.</p>
           </div>
         </div>
 
@@ -1382,25 +1391,14 @@
 
     <!-- EKONOMI & KASSA -->
     <div id="economy-tab" class="view">
-      <div class="spec-card" style="border-top-color: var(--led-green);">
-        <div class="spec-title">
-          <span>💰 GEMENSAM EKONOMI</span>
-          <span class="spec-badge" style="background: var(--led-green); color: #000;">GOOGLE SHEETS</span>
-        </div>
-        <p style="font-size: 0.85rem; line-height: 1.5; color: var(--cream-text); margin-bottom: 14px;">
-          Här når du direkt till gängets gemensamma kalkylark för verkstadskassan och den månatliga hyresfördelningen.
-        </p>
-
-        <div style="display: flex; flex-direction: column; gap: 12px;">
-          <a href="https://docs.google.com/spreadsheets/d/12xSOQppIOb2kOKTYiFSaonyceFI0Gk-KTwPwlwL2BzU/edit?usp=sharing" target="_blank" rel="noopener noreferrer" class="btn-speed" style="width: 100%; padding: 14px; font-size: 0.95rem;">
-            📊 ÖPPNA VERKSTADSKASSA
-          </a>
-
-          <a href="https://docs.google.com/spreadsheets/d/1rmTNc2J4Lt5dcrXSV1vWoWxVYI2rmvOG/edit?usp=sharing&ouid=108645817693139796382&rtpof=true&sd=true" target="_blank" rel="noopener noreferrer" class="btn-speed btn-wrench" style="width: 100%; padding: 14px; font-size: 0.95rem; border-color: var(--rust-primary); color: var(--cream-bg);">
-            🏠 ÖPPNA VERKSTADSHYRA
-          </a>
-        </div>
+      <div class="spec-card">
+        <div class="spec-title">💰 EKONOMI V2 <span class="spec-badge">LIVE</span></div>
+        <div class="eco-tabs"><button class="btn-speed" id="eco-kassa" onclick="ecoSelect(0)">KASSA</button><button class="btn-speed btn-wrench" id="eco-hyra" onclick="ecoSelect(1)">HYRA</button></div>
+        <div class="eco-tools"><button class="btn-speed btn-wrench" onclick="ecoLoad()">↻ UPPDATERA</button><select class="garage-input" id="eco-year" aria-label="År" onchange="ecoRender()"><option>2026</option><option>2027</option><option>2028</option><option>2029</option><option>2030</option></select></div>
+        <p id="eco-status" role="status" aria-live="polite">Välj dokument.</p>
+        <a id="eco-open" class="btn-speed" target="_blank" rel="noopener noreferrer" href="https://docs.google.com/spreadsheets/d/12xSOQppIOb2kOKTYiFSaonyceFI0Gk-KTwPwlwL2BzU/edit?usp=sharing">ÖPPNA VERKSTADSKASSA ↗</a>
       </div>
+      <div id="eco-content"></div>
 
       <div class="spec-card">
         <div class="spec-title">
@@ -2456,6 +2454,64 @@
     document.getElementById('menu-overlay').classList.toggle('open');
   }
 
+
+  // Economy V2: read-only Google Visualization query, no API key.
+  const ecoLinks = ["https://docs.google.com/spreadsheets/d/12xSOQppIOb2kOKTYiFSaonyceFI0Gk-KTwPwlwL2BzU/edit?usp=sharing", "https://docs.google.com/spreadsheets/d/1rmTNc2J4Lt5dcrXSV1vWoWxVYI2rmvOG/edit?usp=sharing&ouid=108645817693139796382&rtpof=true&sd=true"];
+  let ecoIndex=0, ecoRequest=0, ecoCache=[null,null];
+  function ecoSelect(i) {
+    ecoIndex=i;
+    document.getElementById('eco-kassa').classList.toggle('btn-wrench',i!==0);
+    document.getElementById('eco-hyra').classList.toggle('btn-wrench',i!==1);
+    const a=document.getElementById('eco-open'); a.href=ecoLinks[i]; a.textContent='ÖPPNA VERKSTADS'+(i?'HYRA':'KASSA')+' ↗';
+    ecoLoad();
+  }
+  function ecoQuery(i) {
+    return new Promise((resolve,reject)=>{
+      const id=ecoLinks[i].match(/\/d\/([^/]+)/)[1];
+      const cb='bcEcoCallback_'+Date.now()+'_'+Math.random().toString(36).slice(2);
+      const script=document.createElement('script');
+      let timer;
+      function finish(err,data){clearTimeout(timer);script.remove();delete window[cb];err?reject(err):resolve(data);}
+      window[cb]=r=>{if(r.status!=='ok'||!r.table)finish(new Error('Google kunde inte läsa fliken Översikt'));else finish(null,r.table.rows.map(row=>row.c.map(c=>c?{v:c.v,t:String(c.f??c.v??'')}: {v:null,t:''})));};
+      script.onerror=()=>finish(new Error('Anslutningen till Google misslyckades'));
+      const params=new URLSearchParams({sheet:'Översikt',range:'A1:Z50',headers:'0',tqx:'out:json;responseHandler:'+cb,cachebust:String(Date.now())});
+      script.src='https://docs.google.com/spreadsheets/d/'+id+'/gviz/tq?'+params;
+      timer=setTimeout(()=>finish(new Error('Google svarade inte i tid')),15000);document.head.appendChild(script);
+    });
+  }
+  function ecoNorm(v){return String(v??'').trim().toLowerCase().replace(/\s+/g,' ');}
+  function ecoParse(rows,i){
+    const at=(r,c)=>rows[r]?.[c]?.t||'';
+    function find(test){for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++)if(test(ecoNorm(at(r,c))))return [r,c];throw new Error('Översiktens rubriker kunde inte identifieras');}
+    function section(test,headerTest){const [r,c]=find(test);let h=r+1;while(h<Math.min(r+5,rows.length)&&!headerTest(ecoNorm(at(h,c))))h++;if(h>=Math.min(r+5,rows.length))throw new Error('Tabellrubrik saknas');return [h,c];}
+    function table(test,headerTest,n){const [h,c]=section(test,headerTest);const headers=Array.from({length:n},(_,j)=>at(h,c+j)); if(n===8){headers[0] ||= i?'Person':'Medlem';headers[1] ||= i?'Månadshyra':'Månadsavgift';for(let j=2;j<7;j++)headers[j] ||= String(2024+j);headers[7] ||= 'Totalt inbetalt';} if(n===7){const fallback=i?['År','Aktiva mån','In på kontot','Ut till hyresvärd','Årsdifferens','Utgående saldo','Status']:['År','Aktiva mån','Inbetalningar','Övr. intäkter','Utgifter','Årsresultat','Utgående saldo'];headers.forEach((v,j)=>{if(!v)headers[j]=fallback[j];});}const data=[];for(let r=h+1;r<rows.length;r++){const key=at(r,c);if(!key)break;const line=Array.from({length:n},(_,j)=>at(r,c+j));data.push(line);if(/^totalt?\b/i.test(key))break;}if(!data.length)throw new Error('Tabellen är tom');return {headers,data};}
+    const summary=table(x=>x.startsWith(i?'total avstämning':'total kassaställning'),x=>x==='nyckeltal',2);
+    const categories=table(x=>x.startsWith(i?'hyresfördelning':'utgifter per kategori'),x=>x===(i?'person':'kategori'),3);
+    const annual=table(x=>x.startsWith('årsöversikt'),x=>x==='år',7);
+    const members=table(x=>x.startsWith(i?'inbetalningar till hyreskontot per person':'medlemsstatus'),x=>x===(i?'person':'medlem'),8);
+    const balance=summary.data.find(r=>ecoNorm(r[0]).startsWith('aktuellt saldo'));
+    if(!balance||!balance[1])throw new Error('Saldo saknas i översikten');
+    return {summary,categories,annual,members,balance,time:new Date()};
+  }
+  async function ecoLoad(){
+    const i=ecoIndex, request=++ecoRequest, status=document.getElementById('eco-status');
+    ecoRender();status.textContent='Hämtar Översikt från Google…';
+    try{const rows=await ecoQuery(i);const parsed=ecoParse(rows,i);if(request!==ecoRequest)return;ecoCache[i]=parsed;ecoRender();status.textContent='Senast synkroniserad: '+parsed.time.toLocaleString('sv-SE');}
+    catch(e){if(request!==ecoRequest)return;status.textContent='Kunde inte uppdatera: '+e.message+(ecoCache[i]?' • Visar tidigare uppgifter från '+ecoCache[i].time.toLocaleString('sv-SE'):' • Öppna originaldokumentet eller försök igen.');}
+  }
+  function ecoRender(){
+    const root=document.getElementById('eco-content');root.replaceChildren();const d=ecoCache[ecoIndex];if(!d)return;
+    const year=document.getElementById('eco-year').value;
+    function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
+    function panel(title){const p=node('div',undefined,'spec-card');p.append(node('div',title,'spec-title'));root.append(p);return p;}
+    function pairs(p,rows){rows.forEach(([a,b])=>{const r=node('div',undefined,'eco-row');r.append(node('span',a),node('strong',b||'—'));p.append(r);});}
+    function grid(p,headers,rows){const w=node('div',undefined,'eco-table-wrap'),t=node('table',undefined,'spec-table'),head=node('thead'),hr=node('tr');headers.forEach(x=>hr.append(node('th',x)));head.append(hr);t.append(head);const body=node('tbody');rows.forEach(row=>{const tr=node('tr');row.forEach(x=>tr.append(node('td',x||'—')));body.append(tr);});t.append(body);w.append(t);p.append(w);}
+    const p=panel(ecoIndex?'HYRESKONTO':'KASSASTÄLLNING');p.append(node('div',d.balance[1],'eco-balance'));pairs(p,d.summary.data);
+    grid(panel(ecoIndex?'HYRESFÖRDELNING PER MÅNAD':'UTGIFTER PER KATEGORI'),d.categories.headers,d.categories.data);
+    const annual=panel('ÅRSÖVERSIKT '+year), row=d.annual.data.find(r=>r[0]===year);if(row)pairs(annual,d.annual.headers.slice(1).map((h,j)=>[h,row[j+1]]));else annual.append(node('p','Inga uppgifter för valt år.'));
+    const idx=d.members.headers.findIndex(h=>h.includes(year));const cols=idx>=0?[0,1,idx,7]:[0,1,7];grid(panel('MEDLEMSÖVERSIKT'),cols.map(j=>d.members.headers[j]),d.members.data.map(r=>cols.map(j=>r[j])));
+  }
+
   function switchToTab(tabId, title) {
     const tabs = ['home', 'calendar-view', 'feed', 'cars', 'board', 'economy', 'market', 'guests', 'todo', 'tips', 'contacts', 'settings', 'admin'];
     tabs.forEach(t => {
@@ -2463,6 +2519,7 @@
       if (el) el.classList.toggle('active', t === tabId);
     });
     document.getElementById('breadcrumb-title').innerText = title;
+    if (tabId === 'economy') ecoSelect(ecoIndex);
   }
 
   function openModule(tabId, title) {
