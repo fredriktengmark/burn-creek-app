@@ -2519,7 +2519,7 @@
   }
 
   function switchToTab(tabId, title) {
-    const tabs = ['home', 'calendar-view', 'feed', 'cars', 'board', 'economy', 'market', 'guests', 'todo', 'tips', 'contacts', 'settings', 'admin'];
+    const tabs = ['home', 'calendar-view', 'feed', 'cars', 'board', 'economy', 'market', 'guests', 'todo', 'tips', 'contacts', 'suggestions', 'settings', 'admin'];
     tabs.forEach(t => {
       const el = document.getElementById(`${t}-tab`);
       if (el) el.classList.toggle('active', t === tabId);
