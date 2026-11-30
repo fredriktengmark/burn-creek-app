@@ -2484,13 +2484,13 @@
     const at=(r,c)=>rows[r]?.[c]?.t||'';
     function find(test){for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r].length;c++)if(test(ecoNorm(at(r,c))))return [r,c];throw new Error('Översiktens rubriker kunde inte identifieras');}
     function section(test,headerTest){const [r,c]=find(test);let h=r+1;while(h<Math.min(r+5,rows.length)&&!headerTest(ecoNorm(at(h,c))))h++;if(h>=Math.min(r+5,rows.length))throw new Error('Tabellrubrik saknas');return [h,c];}
-    function table(test,headerTest,n){const [h,c]=section(test,headerTest);const headers=Array.from({length:n},(_,j)=>at(h,c+j)); if(n===8){headers[0] ||= i?'Person':'Medlem';headers[1] ||= i?'Månadshyra':'Månadsavgift';for(let j=2;j<7;j++)headers[j] ||= String(2024+j);headers[7] ||= 'Totalt inbetalt';} if(n===7){const fallback=i?['År','Aktiva mån','In på kontot','Ut till hyresvärd','Årsdifferens','Utgående saldo','Status']:['År','Aktiva mån','Inbetalningar','Övr. intäkter','Utgifter','Årsresultat','Utgående saldo'];headers.forEach((v,j)=>{if(!v)headers[j]=fallback[j];});}const data=[];for(let r=h+1;r<rows.length;r++){const key=at(r,c);if(!key)break;const line=Array.from({length:n},(_,j)=>at(r,c+j));data.push(line);if(/^totalt?\b/i.test(key))break;}if(!data.length)throw new Error('Tabellen är tom');return {headers,data};}
+    function table(test,headerTest,n){const [h,c]=section(test,headerTest);const headers=Array.from({length:n},(_,j)=>at(h,c+j)); if(n===8){headers[0] ||= i?'Person':'Medlem';headers[1] ||= i?'Månadshyra':'Månadsavgift';for(let j=2;j<7;j++)headers[j] ||= String(2024+j);headers[7] ||= 'Totalt inbetalt';} if(n===7){const fallback=i?['År','Aktiva mån','In på kontot','Ut till hyresvärd','Årsdifferens','Utgående saldo','Status']:['År','Aktiva mån','Inbetalningar','Övr. intäkter','Utgifter','Årsresultat','Utgående saldo'];headers.forEach((v,j)=>{if(!v)headers[j]=fallback[j];});}const data=[];for(let r=h+1;r<rows.length;r++){const key=at(r,c);if(!key)break;const line=Array.from({length:n},(_,j)=>at(r,c+j));data.push(line);if(n!==2 && /^totalt?\b/i.test(key))break; if(n===2 && (i ? ecoNorm(key).startsWith('aktuellt saldo') : ecoNorm(key).startsWith('förväntad månadsintäkt')))break;}if(!data.length)throw new Error('Tabellen är tom');return {headers,data};}
     const summary=table(x=>x.startsWith(i?'total avstämning':'total kassaställning'),x=>x==='nyckeltal',2);
     const categories=table(x=>x.startsWith(i?'hyresfördelning':'utgifter per kategori'),x=>x===(i?'person':'kategori'),3);
     const annual=table(x=>x.startsWith('årsöversikt'),x=>x==='år',7);
     const members=table(x=>x.startsWith(i?'inbetalningar till hyreskontot per person':'medlemsstatus'),x=>x===(i?'person':'medlem'),8);
     const balance=summary.data.find(r=>ecoNorm(r[0]).startsWith('aktuellt saldo'));
-    if(!balance||!balance[1])throw new Error('Saldo saknas i översikten');
+    if(!balance||balance[1].trim()==='')throw new Error('Saldo saknas i översikten');
     return {summary,categories,annual,members,balance,time:new Date()};
   }
   async function ecoLoad(){
