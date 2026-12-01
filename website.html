@@ -7,6 +7,7 @@
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 
   <style>
     * { box-sizing: border-box; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; scroll-behavior: smooth; }
@@ -2343,7 +2344,8 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     <div class="modal-box">
       <h3>🔒 Admin-inloggning</h3>
       <p style="font-size:0.85rem; color:#aaa; margin:0 0 14px;">Ange verkstadens adminlösenord:</p>
-      <input type="password" id="admin-pass-input" class="gb-input" placeholder="Lösenord..." onkeydown="if(event.key==='Enter') checkAdminPassword()" />
+      <input type="email" id="admin-email-input" class="gb-input" placeholder="E-postadress" autocomplete="username" />
+      <input type="password" autocomplete="current-password" id="admin-pass-input" class="gb-input" placeholder="Lösenord..." onkeydown="if(event.key==='Enter') checkAdminPassword()" />
       <div style="display:flex; gap:10px; margin-top:6px;">
         <button onclick="checkAdminPassword()" style="flex:1; background:#ff6f00; color:#111; border:none; padding:11px; border-radius:8px; font-weight:900; cursor:pointer;">Logga in</button>
         <button onclick="closeLoginModal()" style="background:#2a2a32; color:#fff; border:none; padding:11px 14px; border-radius:8px; font-weight:bold; cursor:pointer;">Avbryt</button>
@@ -2366,7 +2368,9 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     firebase.initializeApp(firebaseConfig);
     const db = firebase.firestore();
 
-    const ADMIN_PASS = "burncreek2026";
+    const auth = firebase.auth();
+    const ADMIN_EMAIL = "fredrik.tengmark@gmail.com";
+    let adminReady = false;
     let compressedPhotoDataUrl = null;
 
     function showToast(msg) {
@@ -3217,44 +3221,31 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     }
 
     // --- ADMIN LOGIK ---
-    if (sessionStorage.getItem('bc_admin') === 'true') {
-      document.body.classList.add('admin-mode');
-      loadCrewIntoAdminForm();
-    }
-
+    sessionStorage.removeItem('bc_admin');
+    auth.onAuthStateChanged(user => {
+      adminReady = !!user && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      document.body.classList.toggle('admin-mode', adminReady);
+      if (adminReady) loadCrewIntoAdminForm();
+    });
     function openLoginModal() {
-      if (sessionStorage.getItem('bc_admin') === 'true') {
-        loadCrewIntoAdminForm();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return;
-      }
+      if (adminReady) { loadCrewIntoAdminForm(); window.scrollTo({top:0,behavior:'smooth'}); return; }
       document.getElementById('login-modal').style.display = 'flex';
-      setTimeout(() => document.getElementById('admin-pass-input').focus(), 100);
+      document.getElementById('admin-email-input').focus();
     }
-
     function closeLoginModal() {
       document.getElementById('login-modal').style.display = 'none';
       document.getElementById('admin-pass-input').value = '';
     }
-
-    function checkAdminPassword() {
-      const val = document.getElementById('admin-pass-input').value.trim();
-      if (val === ADMIN_PASS) {
-        sessionStorage.setItem('bc_admin', 'true');
-        document.body.classList.add('admin-mode');
-        loadCrewIntoAdminForm();
-        closeLoginModal();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        showToast('Inloggad som Admin!');
-      } else {
-        showToast('Fel lösenord!');
-      }
+    async function checkAdminPassword() {
+      try {
+        await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
+        const result = await auth.signInWithEmailAndPassword(document.getElementById('admin-email-input').value.trim(), document.getElementById('admin-pass-input').value);
+        if (result.user.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) { await auth.signOut(); showToast('Kontot saknar administratörsbehörighet.'); return; }
+        closeLoginModal(); window.scrollTo({top:0,behavior:'smooth'}); showToast('Inloggad som Admin!');
+      } catch(e) { showToast('Inloggningen misslyckades. Kontrollera uppgifterna.'); }
     }
-
-    function logoutAdmin() {
-      sessionStorage.removeItem('bc_admin');
-      document.body.classList.remove('admin-mode');
-      showToast('Utloggad från Admin');
+    async function logoutAdmin() {
+      try { await auth.signOut(); showToast('Utloggad från Admin'); } catch(e) { showToast('Utloggningen misslyckades'); }
     }
 
     // Admin: Info-banner
@@ -3393,7 +3384,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
           }
         }
       });
-      if (sessionStorage.getItem('bc_admin') === 'true') {
+      if (adminReady) {
         loadCrewIntoAdminForm();
       }
     });
@@ -3456,7 +3447,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       }
 
       const lastPost = localStorage.getItem('bc_gb_last');
-      if (lastPost && Date.now() - Number(lastPost) < 60000 && sessionStorage.getItem('bc_admin') !== 'true') {
+      if (lastPost && Date.now() - Number(lastPost) < 60000 && !adminReady) {
         showToast('Vänta en minut innan nästa hälsning!');
         return;
       }
