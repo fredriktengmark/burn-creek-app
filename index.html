@@ -2034,7 +2034,7 @@
       <div id="activity-all"></div></div>
       <div class="spec-card"><div class="spec-title">AVISERINGSINSTÄLLNINGAR</div><div id="activity-prefs"></div>
       <button class="activity-action" onclick="activityPermission()">AKTIVERA ENHETSNOTISER</button>
-      <p>Automatiska aktivitetsnotiser fungerar medan appen körs. Manuella Firebase-pushnotiser kan även tas emot i bakgrunden. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera push-ID</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
+      <p>Aktivera pushnotiser för att registrera denna enhet. Automatiska serverutskick aktiveras separat. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera push-ID</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
     </div>
     <div id="settings-tab" class="view">
       <div class="spec-card" style="border-top-color: var(--rust-glow);">
@@ -2389,6 +2389,7 @@
       const customNick = localStorage.getItem('bc_setting_nick') || '';
 
       activityStart(user.uid);
+      bcRestorePush(user.uid);
       loadFeed();
       loadCars();
       loadTodos();
@@ -2485,7 +2486,7 @@
     } catch (err) { document.getElementById('auth-error').innerText = err.message; }
   }
 
-  function logout() { auth.signOut(); }
+  async function logout() { try { await bcUnregister(); await auth.signOut(); } catch(e) { alert("Kunde inte avregistrera push. Försök igen när du är online."); } }
 
   function toggleMenu() {
     document.getElementById('menu-overlay').classList.toggle('open');
@@ -4588,7 +4589,7 @@
   async function activityEconomy(initial=false){if(!activityUid||activityBusy)return;const uid=activityUid;activityBusy=true;try{for(let i=0;i<2;i++){try{const d=ecoParse(await ecoQuery(i),i);if(activityUid!==uid)return;delete d.time;const next={overview:activityStable(d)};if(initial){activityData.baseline['economy'+i]=next;activitySave();}else activityCompare('economy'+i,next);}catch(e){console.warn('Activity economy',e);}}}finally{activityBusy=false;}}
   function activityAdd(k,msg,actor){if(k.startsWith('economy')){msg=(k==='economy0'?'Verkstadskassan: ':'Verkstadshyran: ')+msg;k='economy';}const event={k,msg,actor:actor||'Okänd',time:Date.now()};activityData.history.unshift(event);activityData.history=activityData.history.slice(0,100);if(activityData.prefs[k]!==false&&activityData.prefs.device&&window.Notification&&Notification.permission==='granted'){const opts={body:msg,icon:'logo.png',tag:'bc-'+k};if(navigator.serviceWorker)navigator.serviceWorker.getRegistration().then(r=>r?r.showNotification(activitySources[k][0],opts):new Notification(activitySources[k][0],opts)).catch(console.warn);else new Notification(activitySources[k][0],opts);}}
   function activityRender(){if(!activityData)return;const h=activityData.history;const recent=h.filter(e=>e.time>(activityData.cleared||0));const clear=document.getElementById('activity-clear');clear.hidden=!recent.some(e=>e.time<=activityData.read);clear.style.display=clear.hidden?'none':'block';document.getElementById('activity-count').textContent='('+h.filter(e=>e.time>activityData.read).length+' nya)';for(const [id,max] of [['activity-recent',5],['activity-all',100]]){const root=document.getElementById(id);root.replaceChildren();const rows=id==='activity-recent'?recent:h;if(!rows.length)root.textContent='Inga nya ändringar.';rows.slice(0,max).forEach(e=>{const b=document.createElement('button');{b.type='button';b.className='activity-line';const icons={posts:'💬',events:'📅',economy:'💰',parts:'📦',guests:'🔧',suggestions:'💡'};const icon=document.createElement('span');icon.textContent=icons[e.k]||'•';icon.setAttribute('aria-hidden','true');const copy=document.createElement('span');copy.className='activity-copy';const label=document.createElement('strong');label.textContent=activitySources[e.k][0];copy.append(label,document.createTextNode(' · '+(e.actor||'Okänd')+': '+e.msg));if(e.time>activityData.read){const dot=document.createElement('span');dot.className='activity-dot';dot.textContent=' ●';dot.setAttribute('aria-label','Oläst');copy.append(dot);}const time=document.createElement('span');time.className='activity-time';const mins=Math.max(0,Math.floor((Date.now()-e.time)/60000));time.textContent=mins<1?'Nu':mins<60?mins+' min':mins<1440?Math.floor(mins/60)+' tim':Math.floor(mins/1440)+' d';time.title=new Date(e.time).toLocaleString('sv-SE');b.append(icon,copy,time);b.onclick=()=>switchToTab(activitySources[e.k][1],activitySources[e.k][2]);root.append(b);return;}});}}
-  function activityOpen(){switchToTab('activity','AKTIVITET');const root=document.getElementById('activity-prefs');root.replaceChildren();for(const [k,label] of [...Object.entries(activitySources).map(([k,v])=>[k,v[0]]),['device','Enhetsnotiser']]){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=k==='device'?!!activityData.prefs[k]:activityData.prefs[k]!==false;c.onchange=()=>{activityData.prefs[k]=c.checked;activitySave();};l.style.display='block';l.append(c,document.createTextNode(' '+label));root.append(l);}}
+  function activityOpen(){switchToTab('activity','AKTIVITET');const root=document.getElementById('activity-prefs');root.replaceChildren();for(const [k,label] of [...Object.entries(activitySources).map(([k,v])=>[k,v[0]]),['device','Enhetsnotiser']]){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=k==='device'?!!activityData.prefs[k]:activityData.prefs[k]!==false;c.onchange=()=>{if(k==='device'){if(c.checked)activityPermission();else bcDisablePush();return;}activityData.prefs[k]=c.checked;activitySave();};l.style.display='block';l.append(c,document.createTextNode(' '+label));root.append(l);}}
   function activityClear(){if(!activityData)return;activityData.cleared=Math.max(activityData.cleared||0,activityData.read||0);activityData.history=activityData.history.filter(e=>e.time>activityData.cleared);activitySave();activityRender();}
   function activityRead(){activityData.read=Date.now();activitySave();activityRender();}
   const bcVapid = 'BP7j6oLYGFCji1qD0Csa69NljJDQgs4tZwBPa0yMk3lLqRerSp_EXjMHOv2sHbaao5R7-ueM6HNUdozqFHLjtas';
@@ -4602,19 +4603,32 @@
     bcMessaging.onMessage(async payload=>{if(!auth.currentUser)return;const reg=await bcWorker;if(reg&&Notification.permission==='granted'){const n=payload.notification||{};await reg.showNotification(n.title||'Burn Creek Speedshop',{body:n.body||'Nytt meddelande',icon:'logo.png'});}});
     return bcMessaging;
   }
-  async function activityPermission(){try{
-    if(!activityData||!auth.currentUser)throw new Error('Logga in först.');
-    if(!window.Notification)throw new Error('Notiser stöds inte här.');
-    const p=await Notification.requestPermission();if(p!=='granted')throw new Error('Notisbehörighet saknas.');
-    activityData.prefs.device=true;activitySave();activityOpen();
-    const reg=await bcWorker;if(!reg)throw new Error('Service Worker kunde inte registreras.');
+  const bcDeviceKey = 'bc_push_device_v1';
+  function bcDeviceId(){let id=localStorage.getItem(bcDeviceKey);if(!id){id=crypto.randomUUID();localStorage.setItem(bcDeviceKey,id);}return id;}
+  function bcRef(uid){return db.collection('push_devices').doc(uid).collection('devices').doc(bcDeviceId());}
+  async function bcRegister(uid){
+    const reg=await bcWorker;if(!reg)throw new Error('Service Worker saknas.');
     await navigator.serviceWorker.ready;
-    const m=await bcInitMessaging();bcToken=await m.getToken({vapidKey:bcVapid,serviceWorkerRegistration:reg});
-    if(!bcToken)throw new Error('Inget push-ID mottogs.');
-    bcStatus('Push aktiverat. Kopiera push-ID för test i Firebase.');
+    const m=await bcInitMessaging();const token=await m.getToken({vapidKey:bcVapid,serviceWorkerRegistration:reg});
+    if(!token||auth.currentUser?.uid!==uid)throw new Error('Registrering avbruten.');
+    await bcRef(uid).set({token,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+    bcToken=token;
+  }
+  async function bcRestorePush(uid){
+    if(!activityData?.prefs.device)return;
+    try{if(window.Notification?.permission!=='granted'){await bcRef(uid).delete();return;}await bcRegister(uid);bcStatus('Enheten är registrerad för pushnotiser.');}catch(e){bcStatus('Push: '+e.message);}
+  }
+  async function activityPermission(){try{
+    const uid=auth.currentUser?.uid;if(!activityData||!uid)throw new Error('Logga in först.');
+    if(!window.Notification)throw new Error('Notiser stöds inte här.');
+    if(await Notification.requestPermission()!=='granted')throw new Error('Notisbehörighet saknas.');
+    await bcRegister(uid);activityData.prefs.device=true;activitySave();activityOpen();
+    bcStatus('Enheten är registrerad för pushnotiser.');
   }catch(e){bcStatus('Push: '+e.message);}}
-  async function bcCopyPush(){if(!bcToken){await activityPermission();}if(!bcToken)return;const field=document.getElementById('bc-push-id');try{await navigator.clipboard.writeText(bcToken);bcStatus('Push-ID kopierat.');}catch(e){field.hidden=false;field.value=bcToken;field.select();bcStatus('Kopiera push-ID från fältet.');}}
-  async function bcDisablePush(){try{const m=await bcInitMessaging();await m.deleteToken();bcToken='';if(activityData){activityData.prefs.device=false;activitySave();activityOpen();}const field=document.getElementById('bc-push-id');field.value='';field.hidden=true;bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus(e.message);}}
+  async function bcCopyPush(){if(!bcToken)await activityPermission();if(!bcToken)return;try{await navigator.clipboard.writeText(bcToken);bcStatus('Push-ID kopierat.');}catch(e){bcStatus('Kopiering misslyckades.');}}
+  async function bcUnregister(){const uid=auth.currentUser?.uid;if(!uid)return;if(localStorage.getItem(bcDeviceKey))await bcRef(uid).delete();if(bcToken||activityData?.prefs.device){const m=await bcInitMessaging();await m.deleteToken();}bcToken='';}
+  async function bcDisablePush(){try{await bcUnregister();if(activityData){activityData.prefs.device=false;activitySave();activityOpen();}bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus('Push: '+e.message);}}
+
   if(window.Notification&&Notification.permission==='granted')bcInitMessaging().catch(console.warn);
 
 </script>
