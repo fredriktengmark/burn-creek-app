@@ -2034,7 +2034,7 @@
       <div id="activity-all"></div></div>
       <div class="spec-card"><div class="spec-title">AVISERINGSINSTÄLLNINGAR</div><div id="activity-prefs"></div>
       <button class="activity-action" onclick="activityPermission()">AKTIVERA ENHETSNOTISER</button>
-      <p>Enhetsnotiser fungerar medan appen körs. Historiken sparas på denna enhet.</p><div id="activity-status"></div></div>
+      <p>Automatiska aktivitetsnotiser fungerar medan appen körs. Manuella Firebase-pushnotiser kan även tas emot i bakgrunden. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera push-ID</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
     </div>
     <div id="settings-tab" class="view">
       <div class="spec-card" style="border-top-color: var(--rust-glow);">
@@ -2189,6 +2189,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-messaging-compat.js"></script>
 
 <script>
   const firebaseConfig = {
@@ -2379,9 +2380,7 @@
         loadAdminUsers();
       }
       
-      if ("Notification" in window && Notification.permission !== "granted" && Notification.permission !== "denied") {
-        Notification.requestPermission();
-      }
+
 
       const currentName = userData.name || user.displayName || email.split('@')[0];
       loggedInDisplayName = currentName;
@@ -4570,11 +4569,32 @@
   function activityOpen(){switchToTab('activity','AKTIVITET');const root=document.getElementById('activity-prefs');root.replaceChildren();for(const [k,label] of [...Object.entries(activitySources).map(([k,v])=>[k,v[0]]),['device','Enhetsnotiser']]){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=k==='device'?!!activityData.prefs[k]:activityData.prefs[k]!==false;c.onchange=()=>{activityData.prefs[k]=c.checked;activitySave();};l.style.display='block';l.append(c,document.createTextNode(' '+label));root.append(l);}}
   function activityClear(){if(!activityData)return;activityData.cleared=Math.max(activityData.cleared||0,activityData.read||0);activityData.history=activityData.history.filter(e=>e.time>activityData.cleared);activitySave();activityRender();}
   function activityRead(){activityData.read=Date.now();activitySave();activityRender();}
-  async function activityPermission(){if(!window.Notification){document.getElementById('activity-status').textContent='Enhetsnotiser stöds inte här.';return;}const p=await Notification.requestPermission();activityData.prefs.device=p==='granted';activitySave();activityOpen();document.getElementById('activity-status').textContent=p==='granted'?'Enhetsnotiser aktiverade.':'Notisbehörighet saknas.';}
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js');
+  const bcVapid = 'BP7j6oLYGFCji1qD0Csa69NljJDQgs4tZwBPa0yMk3lLqRerSp_EXjMHOv2sHbaao5R7-ueM6HNUdozqFHLjtas';
+  const bcStatus = msg => {document.getElementById('activity-status').textContent=msg;};
+  const bcWorker = 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').catch(e=>{console.warn(e);return null;}) : Promise.resolve(null);
+  let bcMessaging=null, bcToken='';
+  async function bcInitMessaging(){
+    if(bcMessaging)return bcMessaging;
+    if(!firebase.messaging || !(await firebase.messaging.isSupported()))throw new Error('Push stöds inte i denna webbläsare.');
+    bcMessaging=firebase.messaging();
+    bcMessaging.onMessage(async payload=>{if(!auth.currentUser)return;const reg=await bcWorker;if(reg&&Notification.permission==='granted'){const n=payload.notification||{};await reg.showNotification(n.title||'Burn Creek Speedshop',{body:n.body||'Nytt meddelande',icon:'logo.png'});}});
+    return bcMessaging;
   }
+  async function activityPermission(){try{
+    if(!activityData||!auth.currentUser)throw new Error('Logga in först.');
+    if(!window.Notification)throw new Error('Notiser stöds inte här.');
+    const p=await Notification.requestPermission();if(p!=='granted')throw new Error('Notisbehörighet saknas.');
+    activityData.prefs.device=true;activitySave();activityOpen();
+    const reg=await bcWorker;if(!reg)throw new Error('Service Worker kunde inte registreras.');
+    await navigator.serviceWorker.ready;
+    const m=await bcInitMessaging();bcToken=await m.getToken({vapidKey:bcVapid,serviceWorkerRegistration:reg});
+    if(!bcToken)throw new Error('Inget push-ID mottogs.');
+    bcStatus('Push aktiverat. Kopiera push-ID för test i Firebase.');
+  }catch(e){bcStatus('Push: '+e.message);}}
+  async function bcCopyPush(){if(!bcToken){await activityPermission();}if(!bcToken)return;const field=document.getElementById('bc-push-id');try{await navigator.clipboard.writeText(bcToken);bcStatus('Push-ID kopierat.');}catch(e){field.hidden=false;field.value=bcToken;field.select();bcStatus('Kopiera push-ID från fältet.');}}
+  async function bcDisablePush(){try{const m=await bcInitMessaging();await m.deleteToken();bcToken='';if(activityData){activityData.prefs.device=false;activitySave();activityOpen();}const field=document.getElementById('bc-push-id');field.value='';field.hidden=true;bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus(e.message);}}
+  if(window.Notification&&Notification.permission==='granted')bcInitMessaging().catch(console.warn);
+
 </script>
 </body>
 </html>
