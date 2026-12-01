@@ -2211,7 +2211,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
             <input type="checkbox" id="admin-status-open" />
             Garaget är öppet / liv i depån nu
           </label>
-          <input type="text" id="admin-status-who" class="gb-input" placeholder="Vilka är på plats? (t.ex. Fredrik, Tony)" />
+    
           <button onclick="saveGarageStatus()" style="width:100%; background:#2e7d32; color:#fff; border:none; padding:10px; border-radius:6px; font-weight:900; cursor:pointer;">💾 Uppdatera Depåstatus</button>
         </div>
 
@@ -2574,58 +2574,23 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     // --- LIVE DEPÅSTATUS (Speglar appens 'active_members' + manuell status) ---
     const statusPill = document.getElementById('live-status-pill');
     const statusText = document.getElementById('live-status-text');
-    let appCheckedInNames = [];
-    let manualGarageStatus = { isOpen: false, checkedIn: [] };
-
+    let publicGarageStatus = {open:false, manualOpen:false};
     function renderLiveGarageStatus() {
-      const combined = Array.from(new Set([...appCheckedInNames, ...(manualGarageStatus.checkedIn || [])]));
-      const isOpen = manualGarageStatus.isOpen === true || combined.length > 0;
-
-      if (isOpen) {
-        const who = combined.length > 0 ? ` (${combined.join(', ')})` : '';
-        statusPill.classList.add('is-open');
-        statusText.textContent = `LIV I DEPÅN – Det skruvas i Brännehylte${who}!`;
-      } else {
-        statusPill.classList.remove('is-open');
-        statusText.textContent = 'SLÄCKT I DEPÅN JUST NU – Ingen incheckad i Brännehylte';
-      }
+      const isOpen = publicGarageStatus.open === true || publicGarageStatus.manualOpen === true;
+      statusPill.classList.toggle('is-open', isOpen);
+      statusText.textContent = isOpen ? 'LIV I DEPÅN – Verkstaden är öppen!' : 'SLÄCKT I DEPÅN JUST NU – Verkstaden är stängd';
     }
-
-    db.collection('active_members').onSnapshot(snap => {
-      const names = [];
-      snap.forEach(doc => {
-        if (doc.data().name) names.push(doc.data().name);
-      });
-      appCheckedInNames = names;
+    db.collection('website_settings').doc('garage_status').onSnapshot(doc => {
+      publicGarageStatus = doc.exists ? doc.data() : {};
       renderLiveGarageStatus();
-    }, () => {});
-
-    db.collection('garage_status').doc('current').onSnapshot(doc => {
-      const data = doc.exists ? doc.data() : { isOpen: false, checkedIn: [] };
-      manualGarageStatus = {
-        isOpen: Boolean(data.isOpen),
-        checkedIn: Array.isArray(data.checkedIn) ? data.checkedIn : []
-      };
-      renderLiveGarageStatus();
-
-      const openChk = document.getElementById('admin-status-open');
-      const whoInp = document.getElementById('admin-status-who');
-      if (openChk) openChk.checked = manualGarageStatus.isOpen;
-      if (whoInp) whoInp.value = manualGarageStatus.checkedIn.join(', ');
-    }, () => {
-      renderLiveGarageStatus();
-    });
-
+      document.getElementById('admin-status-open').checked = publicGarageStatus.manualOpen === true;
+    }, () => { statusText.textContent = 'Depåstatus tillfälligt okänd'; statusPill.classList.remove('is-open'); });
     async function saveGarageStatus() {
-      const isOpen = document.getElementById('admin-status-open').checked;
-      const rawWho = document.getElementById('admin-status-who').value.trim();
-      const checkedIn = rawWho ? rawWho.split(',').map(s => s.trim()).filter(Boolean) : [];
-      await db.collection('garage_status').doc('current').set({
-        isOpen: isOpen,
-        checkedIn: checkedIn,
-        updatedAt: Date.now()
-      });
-      showToast('Depåstatus uppdaterad!');
+      if (!adminReady) return;
+      try {
+        await db.collection('website_settings').doc('garage_status').set({manualOpen:document.getElementById('admin-status-open').checked},{merge:true});
+        showToast('Depåstatus uppdaterad!');
+      } catch(e) { showToast('Kunde inte uppdatera depåstatus'); }
     }
 
     // =========================================================================
@@ -2716,7 +2681,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       }
     }
 
-    db.collection('events').onSnapshot(snap => {
+    db.collection('website_events').onSnapshot(snap => {
       const loaded = [];
       snap.forEach(doc => loaded.push({ id: doc.id, ...doc.data() }));
       appCalendarEvents = loaded;
@@ -2758,7 +2723,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
         showToast('Fyll i både rubrik och datum!');
         return;
       }
-      await db.collection('events').add({
+      await db.collection('website_events').add({
         category: category,
         title: title,
         date: date,
@@ -2772,12 +2737,12 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       document.getElementById('admin-cd-date').value = '';
       document.getElementById('admin-cd-time').value = '';
       document.getElementById('admin-cd-sub').value = '';
-      showToast('Tillagd i appens kalender och i listan!');
+      showToast('Tillagd i hemsidans kalender!');
     }
 
     async function deleteEvent(id) {
-      if (!confirm('Ta bort denna händelse från både hemsidan och appens kalender?')) return;
-      await db.collection('events').doc(id).delete();
+      if (!confirm('Ta bort denna publika händelse?')) return;
+      await db.collection('website_events').doc(id).delete();
       showToast('Händelse borttagen');
     }
 
@@ -2841,7 +2806,10 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       }
     }
 
-    db.collection('guests').onSnapshot(snap => {
+    let stopPrivateBookings = null;
+    function watchPrivateBookings() {
+      if (stopPrivateBookings) stopPrivateBookings();
+      stopPrivateBookings = db.collection('guests').onSnapshot(snap => {
       const adminContainer = document.getElementById('admin-bay-requests');
       const publicSection = document.getElementById('approved-bay-section');
       const publicList = document.getElementById('approved-bay-list');
@@ -2892,13 +2860,10 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       }
       document.getElementById('bay-summary').textContent = `⏳ ${docs.filter(r=>r.status==='pending').length} väntar · ✅ ${approvedCount} godkända · ❌ ${docs.filter(r=>r.status==='rejected').length} nekade`;
       filterBay();
-      if (approvedCount > 0) {
-        publicSection.style.display = 'block';
-        publicList.innerHTML = approvedHtml;
-      } else {
-        publicSection.style.display = 'none';
-      }
-    });
+      publicSection.style.display = 'none';
+      publicList.textContent = '';
+    }, err => console.error('Bokningar:',err));
+    }
 
     function filterBay(){const f=document.getElementById('bay-filter').value; document.querySelectorAll('#admin-bay-requests [data-status]').forEach(e=>e.hidden=f!=='all'&&e.dataset.status!==f);}
     async function updateBayStatus(id, newStatus) {
@@ -3225,7 +3190,13 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     auth.onAuthStateChanged(user => {
       adminReady = !!user && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
       document.body.classList.toggle('admin-mode', adminReady);
-      if (adminReady) loadCrewIntoAdminForm();
+      if (adminReady) { loadCrewIntoAdminForm(); watchPrivateBookings(); }
+      else {
+        if (stopPrivateBookings) stopPrivateBookings();
+        stopPrivateBookings = null;
+        document.getElementById('admin-bay-requests').textContent = '';
+        document.getElementById('bay-summary').textContent = '';
+      }
     });
     function openLoginModal() {
       if (adminReady) { loadCrewIntoAdminForm(); window.scrollTo({top:0,behavior:'smooth'}); return; }
