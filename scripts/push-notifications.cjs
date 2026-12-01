@@ -1,11 +1,10 @@
 
 const { initializeApp, cert } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
 
 async function main() {
-  console.log("====================================");
-  console.log("BURN CREEK NOTIFICATION ENGINE V1.1");
-  console.log("====================================");
+  console.log("BURN CREEK NOTIFICATION ENGINE V1.2");
 
   const secret = process.env.FIREBASE_SERVICE_ACCOUNT;
 
@@ -24,40 +23,68 @@ async function main() {
   });
 
   const db = getFirestore(app);
+  const messaging = getMessaging(app);
 
-  console.log("Firebase SDK initialiserat.");
+  const adminUid = "wnY0PQypRDO4ui3nx5mWdIbPr2o1";
 
-  const collections = [
-    { name: "Depåloggen", path: "posts" },
-    { name: "Kalendern", path: "events" },
-    { name: "Skrotnisselagret", path: "parts" },
-    { name: "Gästmek", path: "guests" },
-    { name: "Förslagslådan", path: "suggestions" },
-    { name: "Medlemsbehörigheter", path: "member_access" }
-  ];
+  const snapshot = await db
+    .collection("push_devices")
+    .doc(adminUid)
+    .collection("devices")
+    .get();
 
-  for (const collection of collections) {
-    const snapshot = await db
-      .collection(collection.path)
-      .count()
-      .get();
+  const tokens = [...new Set(
+    snapshot.docs
+      .map(doc => doc.data().token)
+      .filter(token =>
+        typeof token === "string" && token.length > 0
+      )
+  )];
 
-    console.log(
-      `${collection.name}: ${snapshot.data().count} dokument`
-    );
+  console.log("Registrerade adminenheter: " + tokens.length);
+
+  if (tokens.length === 0) {
+    throw new Error("Inga registrerade enheter hittades.");
   }
 
-  console.log("------------------------------------");
-  console.log("Anslutningstest godkänt.");
-  console.log("Inga dokument har ändrats.");
-  console.log("Inga pushnotiser har skickats.");
-  console.log("------------------------------------");
+  let success = 0;
+  let failed = 0;
+
+  for (const token of tokens) {
+    try {
+      await messaging.send({
+        token,
+        notification: {
+          title: "Burn Creek Speedshop",
+          body: "Testnotis! GitHub Actions ar nu anslutet till din mobil."
+        },
+        webpush: {
+          notification: {
+            tag: "burn-creek-test"
+          }
+        }
+      });
+
+      success++;
+      console.log("PASS: Testnotis accepterad av FCM.");
+
+    } catch (error) {
+      failed++;
+      console.log("FAIL: " + (error.code || "unknown"));
+    }
+  }
+
+  console.log("============================");
+  console.log("Lyckade utskick: " + success);
+  console.log("Misslyckade utskick: " + failed);
+  console.log("============================");
+
+  if (failed > 0) {
+    process.exitCode = 1;
+  }
 }
 
-main().catch((error) => {
-  console.error(
-    "Anslutningstest misslyckades:",
-    error.code || error.message
-  );
+main().catch(error => {
+  console.error(error.code || error.message);
   process.exitCode = 1;
 });
