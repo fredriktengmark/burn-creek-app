@@ -2205,6 +2205,7 @@
   const auth = firebase.auth();
   const db = firebase.firestore();
 
+  const ADMIN_UID = "wnY0PQypRDO4ui3nx5mWdIbPr2o1";
   const ADMIN_EMAIL = "fredrik.tengmark@gmail.com";
   let isAdmin = false;
   let announcementUnsubscribe = null;
@@ -2346,7 +2347,7 @@
   auth.onAuthStateChanged(async user => {
     if (user) {
       const email = user.email.toLowerCase();
-      isAdmin = (email === ADMIN_EMAIL.toLowerCase());
+      isAdmin = (user.uid === ADMIN_UID);
 
       const userRef = db.collection('users').doc(user.uid);
       const userDoc = await userRef.get();
@@ -2362,7 +2363,8 @@
 
       const userData = userDoc.exists ? userDoc.data() : { approved: isAdmin };
 
-      if (!userData.approved && !isAdmin) {
+      const access = isAdmin ? null : await db.collection("member_access").doc(user.uid).get();
+      if (!isAdmin && !(access.exists && access.data().approved === true)) {
         document.getElementById('auth-view').style.display = 'none';
         document.getElementById('main-view').style.display = 'none';
         document.getElementById('pending-view').style.display = 'block';
@@ -2458,7 +2460,7 @@
       const res = await auth.createUserWithEmailAndPassword(email, pass);
       await res.user.updateProfile({ displayName: name });
       
-      const isAdm = (email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+      const isAdm = (res.user.uid === ADMIN_UID);
       
       await db.collection('users').doc(res.user.uid).set({
         name: name,
@@ -2467,12 +2469,7 @@
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
 
-      await db.collection('posts').add({
-        text: `🎟️ Ny medlem har kvitterat ut sitt pit-pass: ${name}! Välkommen till Burn Creek Speedshop.`,
-        imageUrl: '',
-        author: 'SPEEDSHOP DEPÅ',
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
+
 
       location.reload();
     } catch (err) { 
@@ -3577,7 +3574,7 @@
   }
 
   async function saveAnnouncement() {
-    if (!isAdmin || !auth.currentUser || auth.currentUser.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+    if (!isAdmin || !auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
       alert('Du saknar behörighet att ändra informationsbannern.');
       return;
     }
@@ -3605,7 +3602,7 @@
   }
 
   async function clearAnnouncement() {
-    if (!isAdmin || !auth.currentUser || auth.currentUser.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+    if (!isAdmin || !auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
       alert('Du saknar behörighet att ändra informationsbannern.');
       return;
     }
@@ -3623,7 +3620,9 @@
   }
 
   function loadAdminUsers() {
-    db.collection('users').onSnapshot(snapshot => {
+    db.collection('users').onSnapshot(async snapshot => {
+      const accessDocs = await db.collection('member_access').get();
+      const approvedIds = new Set(accessDocs.docs.filter(d => d.data().approved === true).map(d => d.id));
       const container = document.getElementById('admin-users-list');
       container.innerHTML = '';
 
@@ -3638,9 +3637,9 @@
 
       snapshot.forEach(doc => {
         const u = { id: doc.id, ...doc.data() };
-        if (u.email && u.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+        if (u.id === ADMIN_UID) {
           fredrikUser = u;
-        } else if (u.approved) {
+        } else if (approvedIds.has(u.id)) {
           approvedUsers.push(u);
         } else {
           pendingUsers.push(u);
@@ -3716,20 +3715,29 @@
 
   async function approveUser(uid) {
     try {
-      await db.collection('users').doc(uid).update({ approved: true });
+      const batch = db.batch();
+      batch.set(db.collection('member_access').doc(uid), { approved: true });
+      batch.update(db.collection('users').doc(uid), { approved: true });
+      await batch.commit();
     } catch (err) { alert(err.message); }
   }
 
   async function revokeUser(uid) {
     try {
-      await db.collection('users').doc(uid).update({ approved: false });
+      const batch = db.batch();
+      batch.set(db.collection('member_access').doc(uid), { approved: false });
+      batch.update(db.collection('users').doc(uid), { approved: false });
+      await batch.commit();
     } catch (err) { alert(err.message); }
   }
 
   async function deleteUser(uid) {
-    if (confirm('Ta bort detta konto helt?')) {
+    if (confirm('Ta bort medlemsprofil och behörighet? Inloggningskontot måste tas bort separat i Firebase Authentication.')) {
       try {
-        await db.collection('users').doc(uid).delete();
+        const batch = db.batch();
+        batch.delete(db.collection('member_access').doc(uid));
+        batch.delete(db.collection('users').doc(uid));
+        await batch.commit();
       } catch (err) { alert(err.message); }
     }
   }
