@@ -1,7 +1,10 @@
+
 name: Burn Creek Notification Engine
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
 
 permissions:
   contents: read
@@ -17,15 +20,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install Firebase Admin SDK
-        run: npm install --no-save firebase-admin
+        run: npm install firebase-admin
 
       - name: Run Notification Engine
         env:
