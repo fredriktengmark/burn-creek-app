@@ -3864,9 +3864,23 @@
     }
   }
 
+  // Publish only the boolean, never member names.
+  let garagePublishQueue = Promise.resolve();
+  function publishGarageStatus() {
+    garagePublishQueue = garagePublishQueue.catch(() => {}).then(async () => {
+      if (!auth.currentUser) return;
+      const snap = await db.collection('active_members').limit(1).get({source:'server'});
+      const ref = db.collection('website_settings').doc('garage_status');
+      await db.runTransaction(async tx => {
+        const old = await tx.get(ref);
+        if (!old.exists || old.data().open !== !snap.empty) tx.set(ref, {open: !snap.empty}, {merge:true});
+      });
+    }).catch(err => console.error('Publik depåstatus:', err));
+  }
   function loadGarageStatus() {
     const user = auth.currentUser;
-    db.collection('active_members').onSnapshot(snapshot => {
+    db.collection('active_members').onSnapshot({includeMetadataChanges:true}, snapshot => {
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) publishGarageStatus();
       const led = document.getElementById('garage-led');
       const text = document.getElementById('garage-status-text');
       const leaveBtn = document.getElementById('garage-leave-btn');
