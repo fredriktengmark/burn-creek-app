@@ -1,0 +1,22 @@
+
+name: Burn Creek Schedule Test
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Test automatic scheduling
+        run: |
+          echo "Burn Creek Schedule Test"
+          echo "Trigger: ${{ github.event_name }}"
+          date -u
