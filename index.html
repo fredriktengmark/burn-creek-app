@@ -1161,6 +1161,11 @@
           <button class="btn-speed btn-wrench" style="padding: 12px 8px; font-size: 0.85rem;" onclick="switchToTab('feed', 'DEPÅLOGG & BILDER')">🏁 DEPÅLOGGEN</button>
         </div>
 
+        <div class="spec-card" style="width:100%;box-sizing:border-box">
+          <div class="spec-title">🔔 SENASTE NYTT <span id="activity-count"></span></div>
+          <div id="activity-recent" aria-live="polite">Laddar aktivitet…</div>
+          <button class="btn-speed btn-wrench" onclick="activityOpen()">VISA ALL AKTIVITET</button>
+        </div>
         <!-- 1. DAGENS MEK-HOROSKOP -->
         <div class="spec-card" style="border-top-color: var(--rust-glow);">
           <div class="spec-title">
@@ -2003,6 +2008,14 @@
     </div>
 
     <!-- INSTÄLLNINGAR & PERSONIFIERING -->
+    <div id="activity-tab" class="view">
+      <div class="spec-card"><div class="spec-title">AKTIVITET & AVISERINGAR</div>
+      <button class="btn-speed btn-wrench" onclick="activityRead()">MARKERA ALLA SOM LÄSTA</button>
+      <div id="activity-all"></div></div>
+      <div class="spec-card"><div class="spec-title">AVISERINGSINSTÄLLNINGAR</div><div id="activity-prefs"></div>
+      <button class="btn-speed btn-wrench" onclick="activityPermission()">AKTIVERA ENHETSNOTISER</button>
+      <p>Enhetsnotiser fungerar medan appen körs. Historiken sparas på denna enhet.</p><div id="activity-status"></div></div>
+    </div>
     <div id="settings-tab" class="view">
       <div class="spec-card" style="border-top-color: var(--rust-glow);">
         <div class="spec-title">
@@ -2354,6 +2367,7 @@
       loggedInDisplayName = currentName;
       const customNick = localStorage.getItem('bc_setting_nick') || '';
 
+      activityStart(user.uid);
       loadFeed();
       loadCars();
       loadTodos();
@@ -2381,6 +2395,7 @@
       document.getElementById('auth-view').style.display = 'block';
       document.getElementById('pending-view').style.display = 'none';
       document.getElementById('main-view').style.display = 'none';
+      activityStop();
       if (announcementUnsubscribe) { announcementUnsubscribe(); announcementUnsubscribe = null; }
       if (suggestionUnsubscribe) { suggestionUnsubscribe(); suggestionUnsubscribe = null; }
       document.getElementById('suggestion-list').replaceChildren();
@@ -2519,7 +2534,7 @@
   }
 
   function switchToTab(tabId, title) {
-    const tabs = ['home', 'calendar-view', 'feed', 'cars', 'board', 'economy', 'market', 'guests', 'todo', 'tips', 'contacts', 'suggestions', 'settings', 'admin'];
+    const tabs = ['home', 'calendar-view', 'feed', 'cars', 'board', 'economy', 'market', 'guests', 'todo', 'tips', 'contacts', 'suggestions', 'activity', 'settings', 'admin'];
     tabs.forEach(t => {
       const el = document.getElementById(`${t}-tab`);
       if (el) el.classList.toggle('active', t === tabId);
@@ -4508,6 +4523,24 @@
     const resEl = document.getElementById('res-vdrop');
     if (resEl) resEl.innerText = `Minst ${stdArea} mm² (Spänningsfall: ${actualDrop.toFixed(2)} V)`;
   }
+
+
+  // Activity V2.5: read-only listeners; per-account device-local history.
+  const activitySources={posts:['Depåloggen','feed','DEPÅLOGG & BILDER'],events:['Kalender','calendar-view','KALENDER'],parts:['Skrotnisselagret','market','SKROTNISSELAGRET'],guests:['Gästmek','guests','GÄSTMEK & LOGG'],suggestions:['Förslagslådan','suggestions','FÖRSLAGSLÅDAN'],economy:['Ekonomi','economy','EKONOMI & KASSA']};
+  let activityUid=null, activityData=null, activityUnsubs=[], activityTimer=null, activityBusy=false;
+  function activitySave(){try{localStorage.setItem('bc_activity_v1_'+activityUid,JSON.stringify(activityData));}catch(e){console.warn(e);}}
+  function activityStop(){activityUnsubs.forEach(f=>f());activityUnsubs=[];clearInterval(activityTimer);activityUid=null;activityData=null;}
+  function activityStart(uid){activityStop();activityUid=uid;try{activityData=JSON.parse(localStorage.getItem('bc_activity_v1_'+uid));}catch(e){} activityData=activityData||{history:[],baseline:{},prefs:{},read:0};activityRender();
+    Object.keys(activitySources).filter(k=>k!=='economy').forEach(k=>{activityUnsubs.push(db.collection(k).onSnapshot({includeMetadataChanges:true},snap=>{if(activityUid!==uid||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;const next={};snap.forEach(doc=>{const d=doc.data();if(k==='suggestions')delete d.votes;next[doc.id]=JSON.stringify(d);});activityCompare(k,next);},e=>{document.getElementById('activity-status').textContent='Kunde inte bevaka '+activitySources[k][0]+': '+e.message;}));});
+    activityEconomy();activityTimer=setInterval(activityEconomy,120000);
+  }
+  function activityCompare(k,next){if(!activityData)return;const old=activityData.baseline[k];activityData.baseline[k]=next;if(old){for(const id of Object.keys(next)){if(!(id in old))activityAdd(k,k.startsWith('economy')?'Översikten har uppdaterats.':'Nytt innehåll har lagts till.');else if(old[id]!==next[id])activityAdd(k,k.startsWith('economy')?'Översikten har uppdaterats.':'Innehåll har ändrats.');}for(const id of Object.keys(old))if(!(id in next))activityAdd(k,'Innehåll har tagits bort.');}activitySave();activityRender();}
+  async function activityEconomy(){if(!activityUid||activityBusy)return;const uid=activityUid;activityBusy=true;try{for(let i=0;i<2;i++){try{const d=ecoParse(await ecoQuery(i),i);if(activityUid!==uid)return;delete d.time;activityCompare('economy'+i,{overview:JSON.stringify(d)});}catch(e){console.warn('Activity economy',e);}}}finally{activityBusy=false;}}
+  function activityAdd(k,msg){if(k.startsWith('economy')){msg=(k==='economy0'?'Verkstadskassan: ':'Verkstadshyran: ')+msg;k='economy';}const event={k,msg,time:Date.now()};activityData.history.unshift(event);activityData.history=activityData.history.slice(0,100);if(activityData.prefs[k]!==false&&activityData.prefs.device&&window.Notification&&Notification.permission==='granted'){const opts={body:msg,icon:'logo.png',tag:'bc-'+k};if(navigator.serviceWorker)navigator.serviceWorker.getRegistration().then(r=>r?r.showNotification(activitySources[k][0],opts):new Notification(activitySources[k][0],opts)).catch(console.warn);else new Notification(activitySources[k][0],opts);}}
+  function activityRender(){if(!activityData)return;const h=activityData.history;document.getElementById('activity-count').textContent='('+h.filter(e=>e.time>activityData.read).length+' nya)';for(const [id,max] of [['activity-recent',5],['activity-all',100]]){const root=document.getElementById(id);root.replaceChildren();if(!h.length)root.textContent='Inga nya ändringar registrerade ännu.';h.slice(0,max).forEach(e=>{const b=document.createElement('button');b.className='btn-speed btn-wrench';b.style.cssText='display:block;width:100%;text-align:left;margin:6px 0;white-space:normal';b.textContent=(e.time>activityData.read?'● ':'')+activitySources[e.k][0]+' – '+e.msg+' · '+new Date(e.time).toLocaleString('sv-SE');b.onclick=()=>switchToTab(activitySources[e.k][1],activitySources[e.k][2]);root.append(b);});}}
+  function activityOpen(){switchToTab('activity','AKTIVITET');const root=document.getElementById('activity-prefs');root.replaceChildren();for(const [k,label] of [...Object.entries(activitySources).map(([k,v])=>[k,v[0]]),['device','Enhetsnotiser']]){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=k==='device'?!!activityData.prefs[k]:activityData.prefs[k]!==false;c.onchange=()=>{activityData.prefs[k]=c.checked;activitySave();};l.style.display='block';l.append(c,document.createTextNode(' '+label));root.append(l);}}
+  function activityRead(){activityData.read=Date.now();activitySave();activityRender();}
+  async function activityPermission(){if(!window.Notification){document.getElementById('activity-status').textContent='Enhetsnotiser stöds inte här.';return;}const p=await Notification.requestPermission();activityData.prefs.device=p==='granted';activitySave();activityOpen();document.getElementById('activity-status').textContent=p==='granted'?'Enhetsnotiser aktiverade.':'Notisbehörighet saknas.';}
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js');
