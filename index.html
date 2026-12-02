@@ -1157,7 +1157,7 @@
 
     <!-- 0. STARTSKÄRM -->
     <div id="home-tab" class="view active">
-      <div class="spec-card" id="bc-push-banner" hidden><div class="spec-title">🔔 PUSHNOTISER · V2.10</div><p>Aktivera notiser på denna enhet för att få meddelanden även när appen är stängd.</p><button class="btn-speed" onclick="activityPermission()">AKTIVERA PUSH</button><button class="btn-speed btn-wrench" onclick="activityOpen()">DIAGNOSTIK</button></div>
+      <div class="spec-card" id="bc-push-banner" hidden><div class="spec-title">🔔 PUSHNOTISER · V2.11</div><p>Aktivera notiser på denna enhet för att få meddelanden även när appen är stängd.</p><button class="btn-speed" onclick="activityPermission()">AKTIVERA PUSH</button><button class="btn-speed btn-wrench" onclick="activityOpen()">DIAGNOSTIK</button></div>
       <div style="display: flex; flex-direction: column; align-items: center; padding-top: 10px;">
         <img src="logo.png" alt="Burn Creek Speedshop" style="max-width: 280px; width: 82%; height: auto; margin: 6px auto 18px auto; border-radius: 50%; box-shadow: 0 12px 35px rgba(0,0,0,0.95); border: 4px solid var(--rust-primary); display: block;" onerror="this.style.display='none'">
 
@@ -2035,9 +2035,17 @@
       <div id="activity-all"></div></div>
       <div class="spec-card"><div class="spec-title">AVISERINGSINSTÄLLNINGAR</div><div id="activity-prefs"></div>
       <button class="activity-action" onclick="activityPermission()">AKTIVERA ENHETSNOTISER</button>
-      <p>Aktivera pushnotiser för att registrera denna enhet. Automatiska serverutskick aktiveras separat. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera diagnostikrapport</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><button class="activity-action" onclick="bcDiagnostic()">Kontrollera pushstatus</button><button class="activity-action" onclick="bcTestLocal()">Testa lokal notis</button><pre id="bc-diag" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
+      <p>Aktivera pushnotiser för att registrera denna enhet. Automatiska serverutskick sker via notismotorn. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera diagnostikrapport</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><button class="activity-action" onclick="bcDiagnostic()">Kontrollera pushstatus</button><button class="activity-action" onclick="bcTestLocal()">Testa lokal notis</button><pre id="bc-diag" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
     </div>
-    <div id="settings-tab" class="view"><p style="color:var(--cream-muted);font-size:.8rem;margin-bottom:10px">Burn Creek V2.10 · Push Diagnostics</p><button class="btn-speed btn-wrench" onclick="activityOpen()">PUSHNOTISER & DIAGNOSTIK</button>
+    <div id="settings-tab" class="view"><p style="color:var(--cream-muted);font-size:.8rem;margin-bottom:10px">Burn Creek V2.11 · Push Diagnostics</p><div class="spec-card">
+        <div class="spec-title">🔔 PUSHNOTISER</div>
+        <p>Få notiser om nya händelser även när appen är stängd. Gäller denna enhet.</p>
+        <p id="bc-settings-state" role="status">Kontrollerar status…</p>
+        <button type="button" id="bc-settings-enable" class="btn-speed" onclick="bcSettingsAction(true)">🔔 AKTIVERA PUSHNOTISER</button>
+        <button type="button" id="bc-settings-disable" class="btn-speed btn-wrench" onclick="bcSettingsAction(false)">INAKTIVERA PUSHNOTISER</button>
+        <p id="bc-settings-message" role="status" style="overflow-wrap:anywhere"></p>
+        <button type="button" class="btn-speed btn-wrench" onclick="activityOpen()">PUSHNOTISER & DIAGNOSTIK</button>
+      </div>
       <div class="spec-card" style="border-top-color: var(--rust-glow);">
         <div class="spec-title">
           <span>🎨 GARAGETS UTSEENDE & TEMA</span>
@@ -2559,6 +2567,7 @@
     });
     document.getElementById('breadcrumb-title').innerText = title;
     if (tabId === 'admin') { if(auth.currentUser?.uid!==ADMIN_UID){switchToTab('home','STARTSKÄRM');return;} loadAdminUsers(); }
+    if (tabId === 'settings') bcSettingsRender();
     if (tabId === 'economy') ecoSelect(ecoIndex);
     if (tabId === 'suggestions') loadSuggestions();
   }
@@ -4532,7 +4541,23 @@
   function activityClear(){if(!activityData)return;activityData.cleared=Math.max(activityData.cleared||0,activityData.read||0);activityData.history=activityData.history.filter(e=>e.time>activityData.cleared);activitySave();activityRender();}
   function activityRead(){activityData.read=Date.now();activitySave();activityRender();}
   const bcVapid = 'BP7j6oLYGFCji1qD0Csa69NljJDQgs4tZwBPa0yMk3lLqRerSp_EXjMHOv2sHbaao5R7-ueM6HNUdozqFHLjtas';
-  const bcStatus = msg => {document.getElementById('activity-status').textContent=msg;};
+  const bcStatus = msg => {document.getElementById('activity-status').textContent=msg;document.getElementById('bc-settings-message').textContent=msg;bcSettingsRender();};
+  let bcSettingsBusy=false;
+  function bcSettingsRender(){
+    const permission=window.Notification?.permission;
+    const active=!!bcToken && permission==='granted' && activityData?.prefs.pushOptOut!==true;
+    const enabled=document.getElementById('bc-settings-enable'), disabled=document.getElementById('bc-settings-disable');
+    document.getElementById('bc-settings-state').textContent=bcSettingsBusy?'Bearbetar…':active?'● Aktiverad – enheten är registrerad':!window.Notification?'Notiser stöds inte här':permission==='denied'?'Blockerad – tillåt notiser i webbläsarens inställningar':'Inte aktiverad i denna session';
+    enabled.textContent=active?'REGISTRERA ENHETEN PÅ NYTT':'🔔 AKTIVERA PUSHNOTISER';
+    enabled.disabled=bcSettingsBusy||!activityData||!window.Notification;
+    disabled.disabled=bcSettingsBusy||!activityData||(!bcToken&&!activityData?.prefs.device);
+  }
+  async function bcSettingsAction(enable){
+    if(bcSettingsBusy)return;
+    bcSettingsBusy=true;bcSettingsRender();
+    try{if(enable)await activityPermission(false);else await bcDisablePush(false);}
+    finally{bcSettingsBusy=false;bcSettingsRender();}
+  }
   function bcBanner(){document.getElementById('bc-push-banner').hidden=!!bcToken||activityData?.prefs.pushOptOut===true;}
   function bcTimeout(p){return Promise.race([p,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Tidsgräns överskriden')),15000))]);}
   const bcWorker = 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').catch(e=>{console.warn(e);return null;}) : Promise.resolve(null);
@@ -4560,15 +4585,15 @@
     if(window.Notification?.permission!=='granted'&&!activityData?.prefs.device)return;
     try{if(window.Notification?.permission!=='granted'){await bcRef(uid).delete();return;}await bcRegister(uid);activityData.prefs.device=true;activitySave();bcStatus('Enheten är registrerad för pushnotiser.');}catch(e){bcStatus('Push: '+e.message);}
   }
-  async function activityPermission(){try{
+  async function activityPermission(openActivity=true){try{
     const uid=auth.currentUser?.uid;if(!activityData||!uid)throw new Error('Logga in först.');
     if(!window.Notification)throw new Error('Notiser stöds inte här.');
     if(await Notification.requestPermission()!=='granted')throw new Error('Notisbehörighet saknas.');
-    await bcRegister(uid);activityData.prefs.device=true;activityData.prefs.pushOptOut=false;activitySave();bcBanner();activityOpen();
+    await bcRegister(uid);activityData.prefs.device=true;activityData.prefs.pushOptOut=false;activitySave();bcBanner();if(openActivity)activityOpen();
     bcStatus('Enheten är registrerad för pushnotiser.');
   }catch(e){bcStatus('Push: '+e.message);}}
   async function bcDiagnostic(){
-    const lines=['Burn Creek V2.10','Notisbehörighet: '+(window.Notification?.permission||'saknas'),'Säker kontext: '+window.isSecureContext];
+    const lines=['Burn Creek V2.11','Notisbehörighet: '+(window.Notification?.permission||'saknas'),'Säker kontext: '+window.isSecureContext];
     const check=async(label,fn)=>{try{lines.push(label+': '+await bcTimeout(fn()));}catch(e){lines.push(label+': FEL – '+(e.code||e.message));}};
     await check('Service Worker',async()=>{const r=await bcWorker;return r?.active?'aktiv':r?'registrerad, väntar':'saknas';});
     await check('Firebase Messaging',async()=>{await bcInitMessaging();return 'stöds';});
@@ -4582,7 +4607,7 @@
   async function bcCopyPush(){const report=await bcDiagnostic();try{await navigator.clipboard.writeText(report);bcStatus('Diagnostikrapport kopierad.');}catch(e){bcStatus('Markera rapporten och kopiera manuellt.');}}
   async function bcTestLocal(){try{if(!window.Notification||Notification.permission!=='granted')throw new Error('Aktivera notisbehörighet först.');const r=await bcTimeout(navigator.serviceWorker.ready);await r.showNotification('Burn Creek – lokalt test',{body:'Mobilens lokala notiser fungerar.',icon:'logo.png'});bcStatus('Lokal testnotis skickad.');}catch(e){bcStatus('Test: '+e.message);}}
   async function bcUnregister(){const uid=auth.currentUser?.uid;if(!uid)return;if(localStorage.getItem(bcDeviceKey))await bcRef(uid).delete();if(bcToken||activityData?.prefs.device){const m=await bcInitMessaging();await m.deleteToken();}bcToken='';}
-  async function bcDisablePush(){try{await bcUnregister();if(activityData){activityData.prefs.device=false;activityData.prefs.pushOptOut=true;activitySave();bcBanner();activityOpen();}bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus('Push: '+e.message);}}
+  async function bcDisablePush(openActivity=true){try{await bcUnregister();if(activityData){activityData.prefs.device=false;activityData.prefs.pushOptOut=true;activitySave();bcBanner();if(openActivity)activityOpen();}bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus('Push: '+e.message);}}
 
   if(window.Notification&&Notification.permission==='granted')bcInitMessaging().catch(console.warn);
 
