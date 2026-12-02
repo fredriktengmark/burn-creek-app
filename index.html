@@ -1157,6 +1157,7 @@
 
     <!-- 0. STARTSKÄRM -->
     <div id="home-tab" class="view active">
+      <div class="spec-card" id="bc-push-banner" hidden><div class="spec-title">🔔 PUSHNOTISER · V2.10</div><p>Aktivera notiser på denna enhet för att få meddelanden även när appen är stängd.</p><button class="btn-speed" onclick="activityPermission()">AKTIVERA PUSH</button><button class="btn-speed btn-wrench" onclick="activityOpen()">DIAGNOSTIK</button></div>
       <div style="display: flex; flex-direction: column; align-items: center; padding-top: 10px;">
         <img src="logo.png" alt="Burn Creek Speedshop" style="max-width: 280px; width: 82%; height: auto; margin: 6px auto 18px auto; border-radius: 50%; box-shadow: 0 12px 35px rgba(0,0,0,0.95); border: 4px solid var(--rust-primary); display: block;" onerror="this.style.display='none'">
 
@@ -2034,9 +2035,9 @@
       <div id="activity-all"></div></div>
       <div class="spec-card"><div class="spec-title">AVISERINGSINSTÄLLNINGAR</div><div id="activity-prefs"></div>
       <button class="activity-action" onclick="activityPermission()">AKTIVERA ENHETSNOTISER</button>
-      <p>Aktivera pushnotiser för att registrera denna enhet. Automatiska serverutskick aktiveras separat. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera push-ID</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
+      <p>Aktivera pushnotiser för att registrera denna enhet. Automatiska serverutskick aktiveras separat. Historiken sparas på denna enhet.</p><div id="activity-status" role="status"></div><button class="activity-action" onclick="bcCopyPush()">Kopiera diagnostikrapport</button><button class="activity-action" onclick="bcDisablePush()">Stäng av pushnotiser</button><button class="activity-action" onclick="bcDiagnostic()">Kontrollera pushstatus</button><button class="activity-action" onclick="bcTestLocal()">Testa lokal notis</button><pre id="bc-diag" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre><textarea id="bc-push-id" readonly hidden style="width:100%;font-size:12px"></textarea></div>
     </div>
-    <div id="settings-tab" class="view">
+    <div id="settings-tab" class="view"><p style="color:var(--cream-muted);font-size:.8rem;margin-bottom:10px">Burn Creek V2.10 · Push Diagnostics</p><button class="btn-speed btn-wrench" onclick="activityOpen()">PUSHNOTISER & DIAGNOSTIK</button>
       <div class="spec-card" style="border-top-color: var(--rust-glow);">
         <div class="spec-title">
           <span>🎨 GARAGETS UTSEENDE & TEMA</span>
@@ -2131,7 +2132,7 @@
           </button>
         </div>
 
-        <div id="admin-users-list">Laddar användare...</div>
+        <button class="btn-speed btn-wrench" onclick="loadAdminUsers()">UPPDATERA MEDLEMSLISTA</button><div id="admin-users-list">Laddar användare...</div>
       </div>
 
       <!-- INSTRUKTION FÖR ALLA SPECIALSAKER & TRIGGER-ORD -->
@@ -2417,7 +2418,7 @@
       document.getElementById('auth-view').style.display = 'block';
       document.getElementById('pending-view').style.display = 'none';
       document.getElementById('main-view').style.display = 'none';
-      activityStop();
+      activityStop(); bcAdminRun++; isAdmin=false; bcToken=''; document.getElementById('admin-menu-card').style.display='none'; document.getElementById('admin-users-list').replaceChildren(); switchToTab('home','STARTSKÄRM');
       if (announcementUnsubscribe) { announcementUnsubscribe(); announcementUnsubscribe = null; }
       if (suggestionUnsubscribe) { suggestionUnsubscribe(); suggestionUnsubscribe = null; }
       document.getElementById('suggestion-list').replaceChildren();
@@ -2557,6 +2558,7 @@
       if (el) el.classList.toggle('active', t === tabId);
     });
     document.getElementById('breadcrumb-title').innerText = title;
+    if (tabId === 'admin') { if(auth.currentUser?.uid!==ADMIN_UID){switchToTab('home','STARTSKÄRM');return;} loadAdminUsers(); }
     if (tabId === 'economy') ecoSelect(ecoIndex);
     if (tabId === 'suggestions') loadSuggestions();
   }
@@ -3620,98 +3622,35 @@
     }
   }
 
-  function loadAdminUsers() {
-    db.collection('users').onSnapshot(async snapshot => {
-      const accessDocs = await db.collection('member_access').get();
-      const approvedIds = new Set(accessDocs.docs.filter(d => d.data().approved === true).map(d => d.id));
-      const container = document.getElementById('admin-users-list');
-      container.innerHTML = '';
-
-      if (snapshot.empty) {
-        container.innerHTML = '<p style="color: var(--cream-muted); font-size: 0.85rem;">Inga användare hittades i databasen.</p>';
-        return;
+  let bcAdminRun=0;
+  async function loadAdminUsers(){
+    const root=document.getElementById('admin-users-list'), run=++bcAdminRun;
+    if(auth.currentUser?.uid!==ADMIN_UID){root.replaceChildren();return;}
+    root.textContent='Laddar medlemslista…';
+    try{
+      const [users,access]=await Promise.all([db.collection('users').get(),db.collection('member_access').get()]);
+      if(run!==bcAdminRun||auth.currentUser?.uid!==ADMIN_UID)return;
+      const profiles=new Map(users.docs.map(d=>[d.id,d.data()]));
+      const permissions=new Map(access.docs.map(d=>[d.id,d.data().approved===true]));
+      const ids=[...new Set([ADMIN_UID,...profiles.keys(),...permissions.keys()])].filter(id=>id!=='JiDtTXe9CCPAba68nRLhY8SIZR63');
+      ids.sort((a,b)=>Number(b===ADMIN_UID)-Number(a===ADMIN_UID)||Number(permissions.get(b)===true)-Number(permissions.get(a)===true));
+      root.replaceChildren();
+      const summary=document.createElement('p');summary.textContent='Godkända medlemmar: '+ids.filter(id=>id!==ADMIN_UID&&permissions.get(id)).length;root.append(summary);
+      for(const id of ids){
+        const u=profiles.get(id)||{}, owner=id===ADMIN_UID, approved=permissions.get(id)===true;
+        const card=document.createElement('div');card.className='spec-card';root.append(card);
+        const line=(t)=>{const p=document.createElement('p');p.textContent=t;card.append(p);return p;};
+        line(u.name|| (owner?'Administratör':id)).style.fontWeight='bold';line(u.email||'Profiluppgifter saknas');
+        line(owner?'ÄGARE / ADMIN':approved?'GODKÄND':u.syncedFromPosts?'ÄLDRE SYNKRONISERAD PROFIL':'EJ GODKÄND');
+        const status=line('Push: kontrollerar…');
+        db.collection('push_devices').doc(id).collection('devices').get().then(snap=>{
+          const dates=snap.docs.map(d=>d.data().updatedAt?.toMillis?.()||0);const last=Math.max(0,...dates);
+          status.textContent='Registrerade pushenheter: '+snap.size+(last?' · Senast '+new Date(last).toLocaleString('sv-SE'):'');
+        }).catch(e=>{status.textContent='Pushstatus ej tillgänglig: '+(e.code||'fel');});
+        const button=(label,fn)=>{const b=document.createElement('button');b.className='btn-killswitch';b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await fn(id);await loadAdminUsers();}finally{b.disabled=false;}};card.append(b);};
+        if(!owner){if(approved)button('SPÄRRA',revokeUser);else if(profiles.has(id)&&!u.syncedFromPosts)button('GODKÄNN',approveUser);button('RADERA PROFIL',deleteUser);}
       }
-
-      const pendingUsers = [];
-      const approvedUsers = [];
-      let fredrikUser = null;
-
-      snapshot.forEach(doc => {
-        const u = { id: doc.id, ...doc.data() };
-        if (u.id === ADMIN_UID) {
-          fredrikUser = u;
-        } else if (approvedIds.has(u.id)) {
-          approvedUsers.push(u);
-        } else {
-          pendingUsers.push(u);
-        }
-      });
-
-      let html = '';
-
-      if (fredrikUser) {
-        html += `
-          <div style="background: #1e1713; border: 2px solid var(--rust-primary); padding: 10px; margin-bottom: 14px; border-radius: 4px;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div>
-                <div style="font-weight: 700; color: var(--cream-bg); font-size: 1rem;">👑 ${fredrikUser.name}</div>
-                <div style="font-size: 0.75rem; color: var(--cream-muted);">${fredrikUser.email}</div>
-              </div>
-              <span style="font-size: 0.75rem; background: var(--rust-primary); color: #fff; padding: 2px 6px; border-radius: 3px; font-weight: 700;">ÄGARE / ADMIN</span>
-            </div>
-          </div>
-        `;
-      }
-
-      html += `<div style="font-family: 'Alfa Slab One', cursive; font-size: 0.85rem; color: #e67e22; margin-bottom: 8px; text-transform: uppercase;">
-        ⏳ Väntar på godkännande (${pendingUsers.length})
-      </div>`;
-
-      if (pendingUsers.length === 0) {
-        html += '<p style="color: var(--cream-muted); font-size: 0.8rem; margin-bottom: 16px;">Inga nya ansökningar just nu.</p>';
-      } else {
-        pendingUsers.forEach(u => {
-          html += `
-            <div style="display: flex; justify-content: space-between; align-items: center; background: #160f0b; border: 1px solid #74290a; padding: 10px; margin-bottom: 8px; border-radius: 4px;">
-              <div>
-                <div style="font-weight: 700; color: #eedcc0; font-size: 0.95rem;">${u.name || 'Namnlös'}</div>
-                <div style="font-size: 0.75rem; color: #aa957c;">${u.email || 'Ingen e-post'}</div>
-              </div>
-              <div style="display: flex; gap: 6px;">
-                <button class="btn-speed" style="padding: 6px 12px; font-size: 0.75rem;" onclick="approveUser('${u.id}')">GODKÄNN</button>
-                <button class="btn-killswitch" style="padding: 6px 8px; font-size: 0.75rem;" onclick="deleteUser('${u.id}')">RADERA</button>
-              </div>
-            </div>
-          `;
-        });
-        html += '<div style="margin-bottom: 16px;"></div>';
-      }
-
-      html += `<div style="font-family: 'Alfa Slab One', cursive; font-size: 0.85rem; color: var(--led-green); margin-bottom: 8px; text-transform: uppercase;">
-        ✓ Godkända medlemmar (${approvedUsers.length})
-      </div>`;
-
-      if (approvedUsers.length === 0) {
-        html += '<p style="color: var(--cream-muted); font-size: 0.8rem;">Inga andra medlemmar godkända än. Använd knappen ovan för att synka in Tony & Håkan.</p>';
-      } else {
-        approvedUsers.forEach(u => {
-          html += `
-            <div style="display: flex; justify-content: space-between; align-items: center; background: #0d0a08; border: 1px solid #332720; padding: 10px; margin-bottom: 8px; border-radius: 4px;">
-              <div>
-                <div style="font-weight: 700; color: #eedcc0; font-size: 0.95rem;">${u.name || 'Namnlös'}</div>
-                <div style="font-size: 0.75rem; color: #aa957c;">${u.email || 'Befintlig medlem'}</div>
-              </div>
-              <div style="display: flex; gap: 6px;">
-                <button class="btn-killswitch" style="padding: 6px 10px; font-size: 0.75rem;" onclick="revokeUser('${u.id}')">SPÄRRA</button>
-                <button class="btn-killswitch" style="padding: 6px 8px; font-size: 0.75rem;" onclick="deleteUser('${u.id}')">RADERA</button>
-              </div>
-            </div>
-          `;
-        });
-      }
-
-      container.innerHTML = html;
-    });
+    }catch(e){if(run===bcAdminRun)root.textContent='Kunde inte läsa medlemslistan: '+(e.code||e.message);}
   }
 
   async function approveUser(uid) {
@@ -3849,7 +3788,7 @@
         };
         try {
           if ('serviceWorker' in navigator) {
-            const reg = await navigator.serviceWorker.ready;
+            const reg = await bcTimeout(navigator.serviceWorker.ready);
             reg.showNotification(title, options);
           } else {
             new Notification(title, options);
@@ -4594,6 +4533,8 @@
   function activityRead(){activityData.read=Date.now();activitySave();activityRender();}
   const bcVapid = 'BP7j6oLYGFCji1qD0Csa69NljJDQgs4tZwBPa0yMk3lLqRerSp_EXjMHOv2sHbaao5R7-ueM6HNUdozqFHLjtas';
   const bcStatus = msg => {document.getElementById('activity-status').textContent=msg;};
+  function bcBanner(){document.getElementById('bc-push-banner').hidden=!!bcToken||activityData?.prefs.pushOptOut===true;}
+  function bcTimeout(p){return Promise.race([p,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Tidsgräns överskriden')),15000))]);}
   const bcWorker = 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').catch(e=>{console.warn(e);return null;}) : Promise.resolve(null);
   let bcMessaging=null, bcToken='';
   async function bcInitMessaging(){
@@ -4608,26 +4549,40 @@
   function bcRef(uid){return db.collection('push_devices').doc(uid).collection('devices').doc(bcDeviceId());}
   async function bcRegister(uid){
     const reg=await bcWorker;if(!reg)throw new Error('Service Worker saknas.');
-    await navigator.serviceWorker.ready;
+    await bcTimeout(navigator.serviceWorker.ready);
     const m=await bcInitMessaging();const token=await m.getToken({vapidKey:bcVapid,serviceWorkerRegistration:reg});
     if(!token||auth.currentUser?.uid!==uid)throw new Error('Registrering avbruten.');
     await bcRef(uid).set({token,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
-    bcToken=token;
+    bcToken=token;bcBanner();
   }
   async function bcRestorePush(uid){
-    if(!activityData?.prefs.device)return;
-    try{if(window.Notification?.permission!=='granted'){await bcRef(uid).delete();return;}await bcRegister(uid);bcStatus('Enheten är registrerad för pushnotiser.');}catch(e){bcStatus('Push: '+e.message);}
+    bcBanner(); if(activityData?.prefs.pushOptOut===true)return;
+    if(window.Notification?.permission!=='granted'&&!activityData?.prefs.device)return;
+    try{if(window.Notification?.permission!=='granted'){await bcRef(uid).delete();return;}await bcRegister(uid);activityData.prefs.device=true;activitySave();bcStatus('Enheten är registrerad för pushnotiser.');}catch(e){bcStatus('Push: '+e.message);}
   }
   async function activityPermission(){try{
     const uid=auth.currentUser?.uid;if(!activityData||!uid)throw new Error('Logga in först.');
     if(!window.Notification)throw new Error('Notiser stöds inte här.');
     if(await Notification.requestPermission()!=='granted')throw new Error('Notisbehörighet saknas.');
-    await bcRegister(uid);activityData.prefs.device=true;activitySave();activityOpen();
+    await bcRegister(uid);activityData.prefs.device=true;activityData.prefs.pushOptOut=false;activitySave();bcBanner();activityOpen();
     bcStatus('Enheten är registrerad för pushnotiser.');
   }catch(e){bcStatus('Push: '+e.message);}}
-  async function bcCopyPush(){if(!bcToken)await activityPermission();if(!bcToken)return;try{await navigator.clipboard.writeText(bcToken);bcStatus('Push-ID kopierat.');}catch(e){bcStatus('Kopiering misslyckades.');}}
+  async function bcDiagnostic(){
+    const lines=['Burn Creek V2.10','Notisbehörighet: '+(window.Notification?.permission||'saknas'),'Säker kontext: '+window.isSecureContext];
+    const check=async(label,fn)=>{try{lines.push(label+': '+await bcTimeout(fn()));}catch(e){lines.push(label+': FEL – '+(e.code||e.message));}};
+    await check('Service Worker',async()=>{const r=await bcWorker;return r?.active?'aktiv':r?'registrerad, väntar':'saknas';});
+    await check('Firebase Messaging',async()=>{await bcInitMessaging();return 'stöds';});
+    const uid=auth.currentUser?.uid;
+    await check('Medlemsbehörighet',async()=>uid===ADMIN_UID?'admin':uid&&(await db.collection('member_access').doc(uid).get()).data()?.approved===true?'godkänd':'ej godkänd');
+    lines.push('FCM-token i session: '+(bcToken?'genererad':'saknas'));
+    await check('Firestore',async()=>{if(!uid||!localStorage.getItem(bcDeviceKey))return 'ej registrerad';const d=await bcRef(uid).get({source:'server'});return d.exists?'registrerad · '+(d.data().updatedAt?.toDate()?.toLocaleString('sv-SE')||'tid saknas'):'saknas';});
+    lines.push('Senaste status: '+document.getElementById('activity-status').textContent);
+    const report=lines.join('\n');document.getElementById('bc-diag').textContent=report;return report;
+  }
+  async function bcCopyPush(){const report=await bcDiagnostic();try{await navigator.clipboard.writeText(report);bcStatus('Diagnostikrapport kopierad.');}catch(e){bcStatus('Markera rapporten och kopiera manuellt.');}}
+  async function bcTestLocal(){try{if(!window.Notification||Notification.permission!=='granted')throw new Error('Aktivera notisbehörighet först.');const r=await bcTimeout(navigator.serviceWorker.ready);await r.showNotification('Burn Creek – lokalt test',{body:'Mobilens lokala notiser fungerar.',icon:'logo.png'});bcStatus('Lokal testnotis skickad.');}catch(e){bcStatus('Test: '+e.message);}}
   async function bcUnregister(){const uid=auth.currentUser?.uid;if(!uid)return;if(localStorage.getItem(bcDeviceKey))await bcRef(uid).delete();if(bcToken||activityData?.prefs.device){const m=await bcInitMessaging();await m.deleteToken();}bcToken='';}
-  async function bcDisablePush(){try{await bcUnregister();if(activityData){activityData.prefs.device=false;activitySave();activityOpen();}bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus('Push: '+e.message);}}
+  async function bcDisablePush(){try{await bcUnregister();if(activityData){activityData.prefs.device=false;activityData.prefs.pushOptOut=true;activitySave();bcBanner();activityOpen();}bcStatus('Pushnotiser avstängda.');}catch(e){bcStatus('Push: '+e.message);}}
 
   if(window.Notification&&Notification.permission==='granted')bcInitMessaging().catch(console.warn);
 
