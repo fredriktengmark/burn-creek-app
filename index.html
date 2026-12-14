@@ -2357,6 +2357,7 @@
   loadSavedSettings();
 
   auth.onAuthStateChanged(async user => {
+    closeDepotTalk();
     if (user) {
       const email = user.email.toLowerCase();
       isAdmin = (user.uid === ADMIN_UID);
@@ -4061,6 +4062,44 @@
     grid.innerHTML = html;
   }
 
+  // Depåsnack: separat, medlemsbegränsad samling för båda kalendrarna.
+  let depotUnsub = null, depotEvent = null;
+  function closeDepotTalk() {
+    if (depotUnsub) depotUnsub(); depotUnsub = null; depotEvent = null;
+    document.getElementById('depot-talk')?.remove();
+  }
+  function openDepotTalk(id) {
+    const ev = allEventsCache.find(e => e.id === id);
+    if (!ev || !auth.currentUser) return;
+    closeDepotTalk(); depotEvent = id;
+    const source = ev.publicEvent ? 'website_events' : 'events';
+    const ref = db.collection(source).doc(ev.rawId).collection('depot_comments');
+    const panel = document.createElement('div'); panel.id = 'depot-talk';
+    panel.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px';
+    panel.innerHTML = `<section class="post-card" style="background:#221a15;width:100%;max-width:540px;max-height:85vh;overflow:auto;padding:16px"><button type="button" class="btn-ics" id="depot-close">STÄNG ✕</button><h3 style="color:var(--rust-glow)">DEPÅSNACK</h3><p id="depot-title"></p><p style="font-size:.8rem">Endast godkända medlemmar</p><div id="depot-list" aria-live="polite">Laddar…</div><textarea id="depot-input" maxlength="1000" rows="3" placeholder="Samåkning, samlingsplats eller annan information…" style="width:100%;background:#140f0c;color:var(--cream-bg);padding:8px"></textarea><button type="button" class="btn-rsvp" id="depot-send">SKICKA</button><p id="depot-error" role="alert"></p></section>`;
+    document.body.appendChild(panel);
+    panel.querySelector('#depot-title').textContent = ev.title;
+    panel.querySelector('#depot-close').onclick = closeDepotTalk;
+    const list = panel.querySelector('#depot-list'), input = panel.querySelector('#depot-input'), error = panel.querySelector('#depot-error'), send = panel.querySelector('#depot-send');
+    depotUnsub = ref.orderBy('createdAt','asc').onSnapshot(snap => {
+      list.replaceChildren();
+      if (snap.empty) list.textContent = 'Inga meddelanden ännu.';
+      snap.forEach(doc => {
+        const d = doc.data(), card = document.createElement('div'); card.className = 'post-card';
+        const heading = document.createElement('strong'); heading.textContent = d.name + ' • ' + (d.createdAt?.toDate().toLocaleString('sv-SE') || 'Nu');
+        const body = document.createElement('p'); body.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere'; body.textContent = d.text;
+        card.append(heading,body);
+        if (d.uid === auth.currentUser?.uid) {
+          const edit = document.createElement('button'); edit.className='btn-ics'; edit.textContent='REDIGERA'; edit.onclick=async()=>{const v=prompt('Ändra meddelande',d.text); if(v===null||!v.trim()||v.trim().length>1000)return; try{await doc.ref.update({text:v.trim()});}catch(e){error.textContent=e.message;}}; card.append(edit);
+        }
+        if (isAdmin || d.uid === auth.currentUser?.uid) {
+          const del=document.createElement('button'); del.className='btn-delete'; del.textContent='RADERA'; del.onclick=async()=>{if(confirm('Radera meddelandet?'))try{await doc.ref.delete();}catch(e){error.textContent=e.message;}}; card.append(del);
+        }
+        list.append(card);
+      });
+    }, e => {list.textContent='Kunde inte läsa diskussionen: '+e.message;});
+    send.onclick=async()=>{const u=auth.currentUser, text=input.value.trim(); if(!u||!text||text.length>1000)return; send.disabled=true; error.textContent=''; try{await ref.add({uid:u.uid,name:loggedInDisplayName,text,createdAt:firebase.firestore.FieldValue.serverTimestamp()});input.value='';}catch(e){error.textContent=e.message;}finally{send.disabled=false;}};
+  }
   let calendarUnsubs = [];
   function calendarEscape(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function loadEvents() {
@@ -4096,6 +4135,7 @@
       if (filterBar) filterBar.style.display = 'none';
     }
 
+    if (depotEvent && !allEventsCache.some(e => e.id === depotEvent)) closeDepotTalk();
     c.innerHTML = '';
     if (listToRender.length === 0) {
       c.innerHTML = `<p style="color: var(--cream-muted); font-size: 0.85rem; text-align: center; margin-top: 10px;">${calSelectedDateStr ? 'Inga händelser detta datum.' : 'Inga planerade datum i kalendern just nu.'}</p>`;
@@ -4131,11 +4171,13 @@
                 ${amIJoined ? '✓ JAG KOMMER (AVBOKA)' : '+ JAG KOMMER!'}
               </button>
               <button class="btn-ics" onclick="downloadEventIcs('${e.id}')">📅 KALENDER</button>
+              <button class="btn-ics" type="button" data-depot-id="${calendarEscape(e.id)}">DEPÅSNACK</button>
             </div>
           </div>
         </div>
       `;
     });
+    c.querySelectorAll('[data-depot-id]').forEach(btn => btn.onclick = () => openDepotTalk(btn.dataset.depotId));
   }
 
   /* SKROTNISSE */
