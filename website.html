@@ -2229,6 +2229,11 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
             <input type="date" id="admin-cd-date" class="gb-input" style="flex:1;" />
             <input type="text" id="admin-cd-time" class="gb-input" placeholder="Tid (t.ex. 18:00)" style="flex:1;" />
           </div>
+          <label for="admin-cd-end-date">Slutdatum (valfritt)</label>
+          <div style="display:flex; gap:8px;">
+            <input type="date" id="admin-cd-end-date" class="gb-input" style="flex:1;" />
+            <input type="time" id="admin-cd-end-time" class="gb-input" style="flex:1;" aria-label="Sluttid" />
+          </div>
           <input type="text" id="admin-cd-sub" class="gb-input" placeholder="Plats / detaljer (t.ex. Mantorp • '34 Ford Hot Rod)" />
           <button onclick="addNewEvent()" style="width:100%; background:#fbc02d; color:#111; border:none; padding:10px; border-radius:6px; font-weight:900; cursor:pointer;">➕ Lägg till i kalendern</button>
           <div class="admin-mini-list" id="admin-events-list"></div>
@@ -2598,6 +2603,8 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     // =========================================================================
     let appCalendarEvents = [];
     let primaryTargetMs = null;
+    let primaryEndMs = null;
+    let primaryLabel = "";
 
     function buildEventTimestamp(ev) {
       if (!ev || !ev.date) return NaN;
@@ -2605,6 +2612,18 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
         ? ev.time.trim().padStart(5, '0')
         : '18:00';
       return new Date(`${ev.date}T${timePart}:00`).getTime();
+    }
+
+    function eventEndTimestamp(ev) {
+      const start = buildEventTimestamp(ev);
+      if (!ev.endDate && !ev.endTime) return start + 6 * 60 * 60 * 1000;
+      const end = new Date(`${ev.endDate || ev.date}T${ev.endTime || '23:59'}:00`).getTime();
+      return Number.isFinite(end) && end >= start ? end : start + 6 * 60 * 60 * 1000;
+    }
+
+    function eventDateLabel(ev) {
+      const start = `${ev.date || ''}${ev.time ? ' kl ' + ev.time : ''}`;
+      return start + (ev.endDate || ev.endTime ? ` – ${ev.endDate || ev.date}${ev.endTime ? ' kl ' + ev.endTime : ''}` : '');
     }
 
     function getCategoryIcon(cat) {
@@ -2619,8 +2638,8 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
     function renderEventsUI() {
       const now = Date.now();
       const enriched = appCalendarEvents
-        .map(ev => ({ ...ev, _ts: buildEventTimestamp(ev) }))
-        .filter(ev => !isNaN(ev._ts) && ev._ts >= now - (6 * 60 * 60 * 1000))
+        .map(ev => ({ ...ev, _ts: buildEventTimestamp(ev), _end: eventEndTimestamp(ev) }))
+        .filter(ev => !isNaN(ev._ts) && ev._end > now)
         .sort((a, b) => a._ts - b._ts);
 
       const titleEl = document.getElementById('cd-event-title');
@@ -2631,17 +2650,20 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
         titleEl.textContent = 'Inga planerade träffar i kalendern just nu';
         subEl.textContent = 'Lägg in nästa mekkväll eller bilträff i appen så dyker den upp här!';
         primaryTargetMs = null;
+        primaryEndMs = null;
         updateCountdownTick();
         upcomingBox.style.display = 'none';
       } else {
         const mainEv = enriched[0];
         const icon = getCategoryIcon(mainEv.category);
-        const dateLabel = `${mainEv.date}${mainEv.time ? ' kl ' + mainEv.time : ''}`;
+        const dateLabel = eventDateLabel(mainEv);
         const descPart = mainEv.desc ? ` • ${mainEv.desc}` : '';
 
         titleEl.textContent = `${icon} ${mainEv.title}`;
         subEl.textContent = `${dateLabel}${descPart}`;
         primaryTargetMs = mainEv._ts;
+        primaryEndMs = mainEv._end;
+        primaryLabel = `${icon} ${mainEv.title}`;
         updateCountdownTick();
 
         const rest = enriched.slice(1);
@@ -2650,9 +2672,9 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
           upcomingBox.innerHTML = rest.map(ev => {
             const dMs = ev._ts - Date.now();
             const daysLeft = Math.max(0, Math.ceil(dMs / (1000 * 60 * 60 * 24)));
-            const subInfo = `${ev.date}${ev.time ? ' kl ' + ev.time : ''}${ev.desc ? ' • ' + ev.desc : ''}`;
+            const subInfo = `${eventDateLabel(ev)}${ev.desc ? ' • ' + ev.desc : ''}`;
             return `
-              <details class="upcoming-item event-details"><summary>${getCategoryIcon(ev.category)} ${escapeHtml(ev.title)} · ${escapeHtml(ev.date)}</summary>
+              <details class="upcoming-item event-details"><summary>${getCategoryIcon(ev.category)} ${escapeHtml(ev.title)} · ${escapeHtml(eventDateLabel(ev))}</summary>
                 <div class="upcoming-item-info">
                   <strong>${getCategoryIcon(ev.category)} ${escapeHtml(ev.title)}</strong>
                   <small>${escapeHtml(subInfo)}</small>
@@ -2672,7 +2694,7 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
         adminList.innerHTML = allSorted.length > 0
           ? allSorted.map(ev => `
               <div class="admin-mini-item">
-                <strong>${getCategoryIcon(ev.category)} ${escapeHtml(ev.title || '')}</strong> (${escapeHtml(ev.date || '')}${ev.time ? ' ' + escapeHtml(ev.time) : ''})
+                <strong>${getCategoryIcon(ev.category)} ${escapeHtml(ev.title || '')}</strong> (${escapeHtml(eventDateLabel(ev))})
                 ${ev.desc ? `<div style="color:#bbb;">${escapeHtml(ev.desc)}</div>` : ''}
                 <div class="admin-btn-row"><button class="btn-mini" style="background:#b71c1c; color:#fff;" onclick="deleteEvent('${ev.id}')">🗑 Ta bort</button></div>
               </div>
@@ -2699,7 +2721,13 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
         return;
       }
 
-      const diff = Math.max(0, primaryTargetMs - Date.now());
+      const now = Date.now();
+      if (primaryEndMs !== null && now >= primaryEndMs) {
+        renderEventsUI();
+        return;
+      }
+      document.getElementById('cd-event-title').textContent = now >= primaryTargetMs ? `PÅGÅR JUST NU • ${primaryLabel}` : primaryLabel;
+      const diff = Math.max(0, primaryTargetMs - now);
       const days = Math.floor(diff / (1000 * 60 * 60 * 24));
       const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
       const mins = Math.floor((diff / (1000 * 60)) % 60);
@@ -2719,15 +2747,26 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       const date = document.getElementById('admin-cd-date').value;
       const time = document.getElementById('admin-cd-time').value.trim();
       const desc = document.getElementById('admin-cd-sub').value.trim();
+      const endDate = document.getElementById('admin-cd-end-date').value;
+      const endTime = document.getElementById('admin-cd-end-time').value;
       if (!title || !date) {
         showToast('Fyll i både rubrik och datum!');
         return;
+      }
+      if (endDate || endTime) {
+        const start = buildEventTimestamp({date, time});
+        const end = new Date(`${endDate || date}T${endTime || '23:59'}:00`).getTime();
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+          showToast('Sluttiden måste vara efter starttiden!');
+          return;
+        }
       }
       await db.collection('website_events').add({
         category: category,
         title: title,
         date: date,
         time: time,
+        ...(endDate || endTime ? { endDate: endDate || date, endTime } : {}),
         desc: desc,
         attendees: [],
         author: 'Admin (Hemsidan)',
@@ -2737,6 +2776,8 @@ body.ratrod-mode .section-title{color:#f3d9b8;border-bottom:3px solid #a3633e;te
       document.getElementById('admin-cd-date').value = '';
       document.getElementById('admin-cd-time').value = '';
       document.getElementById('admin-cd-sub').value = '';
+      document.getElementById('admin-cd-end-date').value = '';
+      document.getElementById('admin-cd-end-time').value = '';
       showToast('Tillagd i hemsidans kalender!');
     }
 
