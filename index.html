@@ -2358,6 +2358,7 @@
 
   auth.onAuthStateChanged(async user => {
     closeDepotTalk();
+    closeFeedComments();
     if (user) {
       const email = user.email.toLowerCase();
       isAdmin = (user.uid === ADMIN_UID);
@@ -4386,8 +4387,66 @@
     }
   }
 
+  // Depåloggen 2.0 – kommentarer, separerade från Depåsnack.
+  let feedUnsub = null;
+  const feedCommentUnsubs = [];
+  function clearFeedCommentListeners() {
+    feedCommentUnsubs.splice(0).forEach(stop => stop());
+  }
+  function closeFeedComments() {
+    if (feedUnsub) feedUnsub();
+    feedUnsub = null;
+    clearFeedCommentListeners();
+    document.getElementById('posts-container')?.replaceChildren();
+  }
+  function attachFeedComments(card, postId) {
+    const ref = db.collection('posts').doc(postId).collection('comments');
+    const section = document.createElement('section');
+    section.style.cssText = 'margin-top:12px;padding-top:8px;border-top:1px dashed var(--border-rivet)';
+    section.innerHTML = `<button type="button" class="btn-ics" aria-expanded="false">💬 Kommentarer</button><div hidden style="margin-top:8px"><div aria-live="polite">Laddar…</div><textarea class="garage-input" maxlength="1000" rows="3" placeholder="Skriv en kommentar…" aria-label="Skriv en kommentar"></textarea><button type="button" class="btn-rsvp">SKICKA</button><p role="alert" style="font-size:.8rem;color:var(--cream-muted)"></p></div>`;
+    card.append(section);
+    const toggle = section.firstElementChild, panel = toggle.nextElementSibling;
+    const list = panel.firstElementChild, input = panel.querySelector('textarea'), send = panel.querySelector('button'), error = panel.querySelector('[role=alert]');
+    toggle.onclick = () => { panel.hidden = !panel.hidden; toggle.setAttribute('aria-expanded', String(!panel.hidden)); };
+    const uid = auth.currentUser?.uid;
+    const active = () => auth.currentUser?.uid === uid && section.isConnected;
+    const fail = e => { if (active()) error.textContent = 'Kunde inte spara: ' + e.message; };
+    feedCommentUnsubs.push(ref.orderBy('createdAt','asc').onSnapshot(snap => {
+      if (!active()) return;
+      toggle.textContent = '💬 Kommentarer (' + snap.size + ')';
+      list.replaceChildren();
+      if (snap.empty) list.textContent = 'Inga kommentarer ännu.';
+      snap.forEach(doc => {
+        const d = doc.data(), row = document.createElement('div');
+        row.style.cssText = 'padding:8px;margin:6px 0;background:var(--panel-dark);border:1px solid var(--border-rivet);border-radius:4px';
+        const heading = document.createElement('strong');
+        heading.style.cssText = 'font-size:.8rem;color:var(--rust-glow)';
+        heading.textContent = d.name + ' • ' + (d.createdAt?.toDate().toLocaleString('sv-SE') || 'Nu');
+        const text = document.createElement('p'); text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem'; text.textContent = d.text;
+        row.append(heading,text);
+        if (d.uid === uid) {
+          const edit = document.createElement('button'); edit.className = 'btn-ics'; edit.textContent = 'REDIGERA';
+          edit.onclick = async () => { const v = prompt('Ändra kommentar',d.text); if (!active() || v === null || !v.trim() || v.trim().length > 1000) return; try { await doc.ref.update({text:v.trim()}); } catch(e) { fail(e); } }; row.append(edit);
+        }
+        if (isAdmin || d.uid === uid) {
+          const del = document.createElement('button'); del.className = 'btn-delete'; del.textContent = 'RADERA';
+          del.onclick = async () => { if (!active() || !confirm('Radera kommentaren?')) return; try { await doc.ref.delete(); } catch(e) { fail(e); } }; row.append(del);
+        }
+        list.append(row);
+      });
+    }, e => { if (active()) { list.textContent = 'Kunde inte läsa kommentarer: ' + e.message; toggle.textContent = '💬 Kommentarer'; } }));
+    send.onclick = async () => {
+      const text = input.value.trim(); if (!active() || !text || text.length > 1000) return;
+      send.disabled = true; error.textContent = '';
+      try { await ref.add({uid,name:loggedInDisplayName,text,createdAt:firebase.firestore.FieldValue.serverTimestamp()}); if (input.value.trim() === text) input.value = ''; }
+      catch(e) { fail(e); } finally { send.disabled = false; }
+    };
+  }
+
   function loadFeed() {
-    db.collection('posts').onSnapshot(snapshot => {
+    if (feedUnsub) feedUnsub();
+    feedUnsub = db.collection('posts').onSnapshot(snapshot => {
+      clearFeedCommentListeners();
       const container = document.getElementById('posts-container');
       container.innerHTML = '';
       if (snapshot.empty) {
@@ -4400,19 +4459,25 @@
 
       list.forEach(p => {
         const date = p.createdAt ? new Date(p.createdAt.toDate()).toLocaleDateString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : 'Depå';
-        container.innerHTML += `
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = `
           <div class="post-card">
             <div class="post-header">
-              <span class="post-author">${p.author || 'Depå'}</span>
+              <span class="post-author">${calendarEscape(p.author || 'Depå')}</span>
               <div>
                 <span>${date}</span>
-                ${isAdmin ? `<button class="btn-delete" onclick="deleteDoc('posts', '${p.id}')">✕ RADERA</button>` : ''}
+                ${isAdmin ? `<button class="btn-delete feed-delete-post">✕ RADERA</button>` : ''}
               </div>
             </div>
-            ${p.text ? `<p style="font-size: 0.95rem; line-height: 1.45;">${p.text}</p>` : ''}
-            ${p.imageUrl ? `<img src="${p.imageUrl}" class="post-image" loading="lazy">` : ''}
+            ${p.text ? `<p style="font-size: 0.95rem; line-height: 1.45;">${calendarEscape(p.text)}</p>` : ''}
+            ${p.imageUrl ? `<img src="${calendarEscape(p.imageUrl)}" class="post-image" loading="lazy">` : ''}
           </div>
         `;
+        const card = wrapper.firstElementChild;
+        container.append(card);
+        const del = card.querySelector('.feed-delete-post');
+        if (del) del.onclick = () => deleteDoc('posts', p.id);
+        attachFeedComments(card, p.id);
       });
     });
   }
